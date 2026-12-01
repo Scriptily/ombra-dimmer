@@ -96,7 +96,8 @@ public sealed unsafe partial class App
         Dimmer.Start();
         if (Sys is DemoSystem) Dimmer.Backdate("demo-monitor", Cfg.Plugged.DimAfter + 5);
         if (Pretend) Log.I("app", "pretending: nothing on this PC's displays is changed");
-        tray.Add();
+        // a test copy (its own data folder, the demo desk, a dry run) stays out of the tray: one icon there is the real Ombra
+        if (Instance.Length == 0) tray.Add();
 
         SyncAutostart();
         Updater = new Updater(Ui.Clock) { Cfg = () => Cfg };
@@ -176,7 +177,7 @@ public sealed unsafe partial class App
                 if (w != 0) { Log.I("app", "Windows is signing out or shutting down"); Shutdown(); }
                 return 0;
         }
-        if (m == taskbarCreated && taskbarCreated != 0) { tray.Add(); return 0; }
+        if (m == taskbarCreated && taskbarCreated != 0 && Instance.Length == 0) { tray.Add(); return 0; }
         return null;
     }
 

@@ -96,9 +96,13 @@ public sealed unsafe partial class SettingsWindow
         hwnd = Win32.CreateWindowExW(Win32.WS_EX_NOREDIRECTIONBITMAP | Win32.WS_EX_APPWINDOW, "Ombra.Settings", "Ombra",
             Win32.WS_OVERLAPPEDWINDOW, area.Left + (area.Width - w) / 2, area.Top + (area.Height - h) / 2, w, h, 0, 0, inst, 0);
         byHwnd[hwnd] = this;
-        int dark = 1, acrylic = 3, round = 2;
+        // Mica Alt, not acrylic. Acrylic shows the windows behind, so the same window looked different over a
+        // video than over the desktop, and different again maximized: Windows stops drawing windows a
+        // maximized one covers, so its glass only had the wallpaper left. Mica Alt takes its color from the
+        // wallpaper alone, the same in every state, the way Windows' own main windows do.
+        int dark = 1, backdrop = 4 /*DWMSBT_TABBEDWINDOW: Mica Alt*/, round = 2;
         Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, 4);
-        Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_SYSTEMBACKDROP_TYPE, &acrylic, 4);
+        Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, 4);
         Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, &round, 4);
         int* margins = stackalloc int[4] { -1, -1, -1, -1 };
         DwmExtendFrameIntoClientArea(hwnd, margins);
@@ -264,10 +268,9 @@ public sealed unsafe partial class SettingsWindow
         float W = rc.Width / scale, H = rc.Height / scale;
         // Windows' acrylic is the blurred desktop behind the window; a tint keeps text readable over it,
         // stronger when maximized (a whole screen of wallpaper showing through reads as a wash of color)
-        // One tint whatever the window's size. It was heavier when maximized, so the frosted backdrop showed
-        // much more of what's behind in a normal window than in a maximized one.
-        c.Fill(new Box(0, 0, Side, H), Col.Hex(0x202026, 0.62f));
-        c.Fill(new Box(Side, 0, W - Side, H), Col.Hex(0x18181c, 0.74f));
+        // a light tint over the Mica: the sidebar a step lighter than the page (higher surfaces are lighter)
+        c.Fill(new Box(0, 0, Side, H), Col.White.A(0.035f));
+        c.Fill(new Box(Side, 0, W - Side, H), Col.Hex(0x18181c, 0.30f));
         c.Fill(new Box(Side, 0, 1, H), Col.White.A(0.06f));   // the sidebar's edge, a translucent line
 
         // sidebar

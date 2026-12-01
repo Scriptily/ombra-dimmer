@@ -27,6 +27,8 @@ user32.GetDC.argtypes = [wt.HWND]; user32.GetDC.restype = wt.HDC
 user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
 user32.IsWindow.argtypes = [wt.HWND]
 user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+user32.SetForegroundWindow.argtypes = [wt.HWND]
 gdi32.CreateCompatibleDC.argtypes = [wt.HDC]; gdi32.CreateCompatibleDC.restype = wt.HDC
 gdi32.CreateCompatibleBitmap.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]; gdi32.CreateCompatibleBitmap.restype = wt.HBITMAP
 gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]; gdi32.SelectObject.restype = wt.HGDIOBJ
@@ -140,6 +142,20 @@ def main():
                 user32.SetWindowPos(hwnd, None, 40, 40, w, h, 0x14)   # NOZORDER | NOACTIVATE
                 time.sleep(0.8)
             elif cmd == 'zones': print('\n'.join(sorted(zones(zf))))
+            elif cmd == 'move':
+                # onto a given spot (the primary display's top left is 0,0), whichever display the pointer is on
+                x, y = (int(v) for v in arg.split(','))
+                user32.SetWindowPos(hwnd, None, x, y, 0, 0, 0x15)   # NOSIZE | NOZORDER | NOACTIVATE
+                time.sleep(0.8)
+            elif cmd in ('maximize', 'restore'):
+                user32.ShowWindow(hwnd, 3 if cmd == 'maximize' else 9); time.sleep(1.5)
+            elif cmd == 'grab':
+                # the real screen where the window is: Windows' frosted glass included, which PrintWindow leaves out
+                from PIL import ImageGrab
+                user32.SetForegroundWindow(hwnd); time.sleep(1.2)
+                r = wt.RECT(); user32.GetWindowRect(hwnd, ctypes.byref(r))
+                ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True).save(arg)
+                print('grabbed', arg)
             else: raise SystemExit('unknown step ' + s)
     finally:
         if not a.keep:
