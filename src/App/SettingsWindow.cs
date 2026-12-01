@@ -101,7 +101,7 @@ public sealed unsafe partial class SettingsWindow
         int dark = 1, backdrop = 3 /*DWMSBT_TRANSIENTWINDOW: acrylic*/, round = 2;
         // 254 of 255 opaque, which no one can see. Browsers stop drawing a window another window covers
         // completely, and a fully opaque Ombra, maximized over a video, left its glass blurring a window that
-        // had gone blank: flat gray where a normal-sized window showed the video. Browsers don't count a window
+        // had gone blank: flat grey where a normal-sized window showed the video. Browsers don't count a window
         // that isn't fully opaque as covering them, so the video keeps playing behind the glass.
         Win32.SetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE, Win32.GetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE) | (nint)Win32.WS_EX_LAYERED);
         SetLayeredWindowAttributes(hwnd, 0, 254, 2 /*LWA_ALPHA*/);
@@ -351,7 +351,7 @@ public sealed unsafe partial class SettingsWindow
         c.Ring(cx, cy, r - 0.5f, Col.White.A(0.16f * alpha), 1);
     }
 
-    /// <summary>Teal to violet, stops taken in OKLCH at one lightness so the middle stays vivid instead of going gray.</summary>
+    /// <summary>Teal to violet, stops taken in OKLCH at one lightness so the middle stays vivid instead of going grey.</summary>
     static (float, Color4)[] Wallpaper(float a = 1) => new[]
     {
         (0f, Col.Hex(0x009faa, a)), (0.2f, Col.Hex(0x0099c4, a)), (0.4f, Col.Hex(0x008fd6, a)),

@@ -2,7 +2,7 @@
 
 The mark is a lit disc (teal to violet, the stops taken in OKLCH so the middle stays vivid) with a
 shadow disc passing over it: the shade over the light. The tray icons are the same mark: full for
-awake, darker for dimmed, gray for paused.
+awake, darker for dimmed, grey for paused.
 
     python tools/make_icons.py      # writes assets/ombra.ico, assets/tray-*.ico, assets/ombra.png
 """
