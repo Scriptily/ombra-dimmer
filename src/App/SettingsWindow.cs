@@ -150,22 +150,23 @@ public sealed unsafe partial class SettingsWindow
     public double NextWake()
     {
         if (!Visible) return double.PositiveInfinity;
-        if (dirty || ux.Step(0)) return 0.002;
+        if (dirty || ux.Step(0) || marqueeGliding) return 0.002;
         double now = Ui.Clock.Now;
-        if (loaderShown) return Math.Max(0, lastFrame + 1 / 30.0 - now);
+        if (loaderShown || marqueeShown) return Math.Max(0, lastFrame + 1 / 30.0 - now);
         double tip = ux.TipDue - now;
         double tick = section == 0 ? 1 - (now % 1) : double.PositiveInfinity;
         return Math.Max(0, Math.Min(tip, tick));
     }
 
-    public nint FrameWait => Visible && (dirty || ux.Step(0)) ? surface.FrameWaitHandle : 0;
+    public nint FrameWait => Visible && (dirty || ux.Step(0) || marqueeGliding) ? surface.FrameWaitHandle : 0;
+    bool marqueeShown, marqueeGliding;
     public void VsyncTaken() => vsyncTaken = true;
 
     public void Tick()
     {
         if (!Visible) return;
         double now = Ui.Clock.Now;
-        bool loader = loaderShown && now - lastFrame >= 1 / 30.0;
+        bool loader = (loaderShown || marqueeShown) && now - lastFrame >= 1 / 30.0 || marqueeGliding;
         bool tipDue = now >= ux.TipDue;
         bool second = section == 0 && Math.Floor(now) != Math.Floor(lastFrame);
         if (!dirty && !ux.Step(0) && !loader && !tipDue && !second) { lastStep = now; return; }
@@ -178,6 +179,7 @@ public sealed unsafe partial class SettingsWindow
         canvas.Begin(ctx);
         try { Render(); } catch (Exception ex) { Log.E("settings", "render failed", ex); }
         loaderShown = canvas.LoaderDrawn;
+        marqueeShown = canvas.MarqueeMoved; marqueeGliding = canvas.MarqueeGliding;
         surface.End();
     }
 
@@ -373,6 +375,16 @@ public sealed unsafe partial class SettingsWindow
     }
 
     const float TitleH = 19, SubLineH = 16;
+
+    /// <summary>
+    /// One line of text. Too long for its box, it slides slowly to its end and back, its edges fading where
+    /// more of it lies beyond (Isola's marquee), instead of being cut off with "...".
+    /// </summary>
+    void Line(string text, Box b, float size, Color4 color, FontWeight weight, HAlign align = HAlign.Left)
+    {
+        if (canvas.Measure(text, size, weight).w <= b.W + 0.5f) canvas.Text(text, b, size, color, weight, align);
+        else canvas.Marquee(text, b, size, color, weight, Ui.Clock.Now);
+    }
     Box LabeledRow(Layout L, string id, string title, string sub, float reserve, float minH, string help = null, char icon = '\0')
     {
         float ix = icon == '\0' ? 0 : 34;
@@ -382,8 +394,8 @@ public sealed unsafe partial class SettingsWindow
         var b = L.Row(Math.Max(minH, groupH + 26));
         float top = b.Y + (b.H - groupH) / 2;
         if (icon != '\0') canvas.Icon(icon, b.X + 30, b.CY, 16, Col.White.A(0.85f));
-        canvas.Text(title, new Box(b.X + 20 + ix, top, textW, TitleH), 13.5f, Col.White.A(0.95f), FontWeight.Medium);
-        if (sub != null) canvas.Text(sub, new Box(b.X + 20 + ix, top + TitleH + 2, textW, subH + 2), 11.5f, Col.White.A(0.5f), FontWeight.Normal, HAlign.Left, VAlign.Top, true);
+        Line(title, new Box(b.X + 20 + ix, top, textW, TitleH), 13.5f, Col.White.A(0.95f), FontWeight.Medium);
+        if (sub != null) canvas.MarqueeV(sub, new Box(b.X + 20 + ix, top + TitleH + 2, textW, subH + 2), 11.5f, Col.White.A(0.5f), FontWeight.Normal, Ui.Clock.Now);
         if (help != null) HelpDot(id, b.X + 20 + ix + Math.Min(textW - 10, canvas.Measure(title, 13.5f, FontWeight.Medium).w) + 14, top + TitleH / 2, title, help);
         return b;
     }
@@ -718,13 +730,12 @@ public sealed unsafe partial class SettingsWindow
                 var screen = new Box(x, baseY - h, w, h);
                 string zid = "dev:" + i;
                 float nameW = Math.Min(260, w + gap - 14);
-                bool cut = canvas.Measure(d.Info.Name, 13.5f, FontWeight.SemiBold).w > nameW;
-                ux.Add(zid, new Box(screen.X - 12, screen.Y - 12, screen.W + 24, stage.Bottom - 8 - (screen.Y - 12)), () => GoTo("Displays"), 12).Tooltip = cut ? d.Info.Name : "Display settings";
+                ux.Add(zid, new Box(screen.X - 12, screen.Y - 12, screen.W + 24, stage.Bottom - 8 - (screen.Y - 12)), () => GoTo("Displays"), 12).Tooltip = "Display settings";
                 float hv = ux.HoverT(zid);
                 Device(d, screen, hv);
                 var (text, dot) = Status(d);
                 float nameY = baseY + 34;
-                canvas.Text(d.Info.Name, new Box(screen.CX - nameW / 2, nameY, nameW, 20), 13.5f, Col.White.A(0.95f), FontWeight.SemiBold, HAlign.Center);
+                Line(d.Info.Name, new Box(screen.CX - nameW / 2, nameY, nameW, 20), 13.5f, Col.White.A(0.95f), FontWeight.SemiBold, HAlign.Center);
                 float tw = canvas.Measure(text, 12, FontWeight.Medium).w;
                 canvas.Circle(screen.CX - tw / 2 - 7, nameY + 31, 3.5f, dot);
                 canvas.Text(text, new Box(screen.CX - tw / 2 + 2, nameY + 21, tw + 8, 20), 12, Col.White.A(0.6f), FontWeight.Medium);
