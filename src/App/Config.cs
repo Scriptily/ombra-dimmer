@@ -47,7 +47,7 @@ public sealed class Config
 {
     public const double MinWait = 10, MaxWait = 4 * 3600, MinGap = 10;
 
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
     /// <summary>Plugged in, or always when there's no battery or <see cref="UseBatteryProfile"/> is off.</summary>
     public Profile Plugged { get; set; } = new();
     public Profile Battery { get; set; } = new() { DimAfter = 60, DimLevel = 20, DeepAfter = 300, DeepLevel = 5 };
@@ -58,7 +58,12 @@ public sealed class Config
     public Dictionary<string, DisplayPrefs> Displays { get; set; } = new();
     /// <summary>Activity on one display doesn't keep the others awake.</summary>
     public bool EachDisplayOnItsOwn { get; set; } = true;
-    public bool AwakeForFullscreen { get; set; } = true;
+    /// <summary>
+    /// Keep a display awake while anything full screen fills it, even with nothing playing. Off by default: a
+    /// playing video or a game already asks Windows to keep the screen on (<see cref="AwakeForVideo"/>), and a
+    /// paused video left full screen is exactly what wears an OLED screen.
+    /// </summary>
+    public bool AwakeForFullscreen { get; set; }
     public bool AwakeForVideo { get; set; } = true;
     public bool StartWithWindows { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
@@ -89,6 +94,8 @@ public sealed class Config
     public void Normalize()
     {
         Plugged ??= new(); Battery ??= new();
+        // settings from before version 2 kept a paused full-screen video awake by default
+        if (Version < 2) { AwakeForFullscreen = false; Version = 2; }
         Plugged.Normalize(); Battery.Normalize();
         if (Fade is not ("gentle" or "quick" or "none")) Fade = "gentle";
         Displays ??= new();

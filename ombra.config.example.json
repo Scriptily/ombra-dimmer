@@ -1,5 +1,5 @@
 {
-  "Version": 1,
+  "Version": 2,
   "Plugged": {
     "DimAfter": 120,
     "DimLevel": 30,
@@ -19,9 +19,8 @@
   "AllDisplays": true,
   "Displays": {},
   "EachDisplayOnItsOwn": true,
-  "AwakeForFullscreen": true,
+  "AwakeForFullscreen": false,
   "AwakeForVideo": true,
   "StartWithWindows": true,
-  "AutoUpdate": true,
-  "FadeOutSeconds": 2
+  "AutoUpdate": true
 }

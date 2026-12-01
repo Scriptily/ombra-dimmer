@@ -241,12 +241,12 @@ public sealed unsafe partial class RealSystem : ISystem
             Win32.GetWindowThreadProcessId(h, out uint pid);
             if (pid == me || Shell.Contains(Win32.ClassName(h))) continue;
             if (!Win32.GetWindowRect(h, out var r) || r.Width <= 0 || r.Height <= 0) continue;
-            foreach (var (mon, m) in mons)
-            {
-                if (decided.Contains(mon) || !r.Intersects(m)) continue;
-                decided.Add(mon);
-                if (r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom) full.Add(mon);
-            }
+            // a window decides only for the display it's mostly on: a maximized window reaches about 8 pixels
+            // past its display's edges, into the next one, and hid a full-screen video there
+            nint home = Win32.MonitorFromWindow(h, Win32.MONITOR_DEFAULTTONEAREST);
+            if (!mons.TryGetValue(home, out var m) || decided.Contains(home)) continue;
+            decided.Add(home);
+            if (r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom) full.Add(home);
         }
         return full;
     }

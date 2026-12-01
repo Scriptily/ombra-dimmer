@@ -880,9 +880,9 @@ public sealed unsafe partial class SettingsWindow
         L.Header("What keeps a display awake");
         Toggle(L, "own", "Each display on its own", "Using one display doesn't keep the others awake", work.EachDisplayOnItsOwn, v => work.EachDisplayOnItsOwn = v,
             "Ombra watches where the pointer is and which window you're typing in. A display you aren't using dims even while you work on another.");
-        Toggle(L, "fs", "Full-screen apps", "Games, films and slideshows that fill a display", work.AwakeForFullscreen, v => work.AwakeForFullscreen = v);
-        Toggle(L, "video", "Videos", "When an app asks Windows to keep the screen on", work.AwakeForVideo, v => work.AwakeForVideo = v,
-            "Video players and browsers ask Windows to keep the screen on while a video plays. Ombra keeps the display showing it awake: the one it fills, or the one with the window you last used.");
+        Toggle(L, "video", "Videos and games", "While they play", work.AwakeForVideo, v => work.AwakeForVideo = v,
+            "Video players, browsers and most games ask Windows to keep the screen on while they play. Ombra keeps the display showing them awake: the one they fill, or the one with the window you last used. A paused video stops asking, so its display dims.");
+        Toggle(L, "fs", "Anything full screen", "Even when nothing plays, like a paused video", work.AwakeForFullscreen, v => work.AwakeForFullscreen = v);
         L.End();
     }
 

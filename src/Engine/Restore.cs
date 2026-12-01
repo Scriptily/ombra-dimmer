@@ -27,10 +27,12 @@ public static class Restore
         var sys = new RealSystem();
         Log.I("diag", $"Ombra {typeof(Restore).Assembly.GetName().Version}, Windows {Environment.OSVersion.Version}");
         Log.I("diag", $"battery: {(sys.HasBattery ? "yes" : "no")}, on battery: {sys.OnBattery?.ToString() ?? "unknown"}, display kept on by an app: {sys.DisplayRequired}");
-        foreach (var d in sys.Displays())
+        var list = sys.Displays();
+        var full = sys.FullscreenMonitors();
+        foreach (var d in list)
         {
             var b = sys.Brightness(d);
-            Log.I("diag", $"{d} -> {(b == null ? "no brightness control (overlay)" : $"{b.Kind}, now {b.Get()?.ToString() ?? "?"}%")}");
+            Log.I("diag", $"{d}{(full.Contains(d.Monitor) ? " (a full-screen window fills it)" : "")} -> {(b == null ? "no brightness control (overlay)" : $"{b.Kind}, now {b.Get()?.ToString() ?? "?"}%")}");
             (b as IDisposable)?.Dispose();
         }
     }

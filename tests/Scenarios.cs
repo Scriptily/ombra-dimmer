@@ -387,7 +387,7 @@ public static partial class Scenarios
     [Scenario("a full-screen window keeps its own display awake, focused or not")]
     public static void FullscreenHold()
     {
-        var r = Desk(TwoDisplays);
+        var r = Desk(TwoDisplays, c => c.AwakeForFullscreen = true);
         r.Sys.Fullscreen.Add(r["monitor"].Info.Monitor);
         r.Wait(130);
         Eq(Stage.Awake, r["monitor"].Stage, "the full-screen one");
@@ -488,6 +488,32 @@ public static partial class Scenarios
         c.Plugged.DimAfter = 300;
         c.Save(f);
         Eq(300.0, Config.Load(f).Plugged.DimAfter, "round trip");
+    }
+
+    [Scenario("a paused full-screen video dims; a playing one keeps its display awake")]
+    public static void PausedFullscreenVideoDims()
+    {
+        var r = Desk(TwoDisplays);   // the default settings
+        r.Sys.Fullscreen.Add(r["monitor"].Info.Monitor);
+        r.Sys.Fg = r["laptop"].Info.Monitor;
+        r.Sys.Video = true;          // playing: it asks Windows to keep the screen on
+        r.Wait(130);
+        Eq(Hold.Video, r["monitor"].Hold, "playing");
+        r.Sys.Video = false;         // paused: it stops asking
+        r.Wait(125);
+        Eq(Stage.Dim, r["monitor"].Stage, "a paused video left full screen dims");
+    }
+
+    [Scenario("settings saved before version 2 stop keeping a paused full-screen video awake")]
+    public static void OldSettingsMigrate()
+    {
+        string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json");
+        File.WriteAllText(f, "{ \"Version\": 1, \"AwakeForFullscreen\": true }");
+        var c = Config.Load(f);
+        Eq(false, c.AwakeForFullscreen, "off");
+        Eq(2, c.Version, "version");
+        c.AwakeForFullscreen = true; c.Save(f);
+        Eq(true, Config.Load(f).AwakeForFullscreen, "a choice made since is kept");
     }
 
     [Scenario("settings survive a save and load, every display's own settings included")]

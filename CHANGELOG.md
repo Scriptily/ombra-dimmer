@@ -14,7 +14,9 @@ section below is also its GitHub release notes.
   choice.
 - Each display wakes on its own activity: the pointer on it, or typing into a
   window on it.
-- Displays stay awake while a full-screen app or a video plays on them.
+- A display stays awake while a video or a game plays on it. A paused video
+  dims, so a still frame doesn't sit on the screen; "Anything full screen"
+  keeps those awake too.
 - Separate settings on battery, a gentle or quick fade, Dim now, and Pause for
   30 minutes, an hour, two hours or until you resume.
 - Brightness always comes back: on lock, before sleep, on quit, at sign-out
