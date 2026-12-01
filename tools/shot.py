@@ -26,6 +26,7 @@ user32.ClientToScreen.argtypes = [wt.HWND, ctypes.POINTER(wt.POINT)]
 user32.GetDC.argtypes = [wt.HWND]; user32.GetDC.restype = wt.HDC
 user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
 user32.IsWindow.argtypes = [wt.HWND]
+user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
 gdi32.CreateCompatibleDC.argtypes = [wt.HDC]; gdi32.CreateCompatibleDC.restype = wt.HDC
 gdi32.CreateCompatibleBitmap.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]; gdi32.CreateCompatibleBitmap.restype = wt.HBITMAP
 gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]; gdi32.SelectObject.restype = wt.HGDIOBJ
@@ -90,7 +91,7 @@ def click(hwnd, zfile, zid):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--demo', action='store_true'); ap.add_argument('--dry', action='store_true')
+    ap.add_argument('--demo', action='store_true'); ap.add_argument('--tv', action='store_true'); ap.add_argument('--dry', action='store_true')
     ap.add_argument('--page', default='Home'); ap.add_argument('--out')
     ap.add_argument('--click', action='append', default=[]); ap.add_argument('--steps')
     ap.add_argument('--exe', default=str(ROOT / 'bin/Debug/net10.0-windows/win-x64/Ombra.exe'))
@@ -101,6 +102,7 @@ def main():
     zf = os.path.join(home, 'zones.txt')
     env = dict(os.environ, OMBRA_HOME=home, OMBRA_ZONES=zf, OMBRA_SETTINGS=a.page)
     if a.demo: env['OMBRA_DEMO'] = '1'
+    if a.tv: env['OMBRA_DEMO_TV'] = '1'
     if a.dry: env['OMBRA_DRYRUN'] = '1'
     if not (a.demo or a.dry): raise SystemExit('pass --demo or --dry: this tool never changes the real displays')
     p = subprocess.Popen([a.exe], env=env)
@@ -116,6 +118,10 @@ def main():
             elif cmd == 'wait': time.sleep(float(arg))
             elif cmd == 'shot': capture(hwnd, arg)
             elif cmd == 'esc': user32.PostMessageW(hwnd, WM_KEYDOWN, 0x1B, 0); time.sleep(0.5)
+            elif cmd == 'size':
+                w, h = (int(v) for v in arg.split('x'))
+                user32.SetWindowPos(hwnd, None, 40, 40, w, h, 0x14)   # NOZORDER | NOACTIVATE
+                time.sleep(0.8)
             elif cmd == 'zones': print('\n'.join(sorted(zones(zf))))
             else: raise SystemExit('unknown step ' + s)
     finally:

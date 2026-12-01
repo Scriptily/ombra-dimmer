@@ -60,11 +60,18 @@ public sealed class DemoSystem : ISystem
     public bool DisplayRequired => false;
     public bool? OnBattery => false;
     public bool HasBattery => true;
-    public List<DisplayInfo> Displays() => new()
+    public List<DisplayInfo> Displays()
     {
-        new DisplayInfo { Key = "demo-laptop", Name = "Built-in display", Internal = true, Monitor = 1, Bounds = new RECT(0, 0, 2880, 1800), Primary = true },
-        new DisplayInfo { Key = "demo-monitor", Name = "DELL U2723QE", Monitor = 2, Bounds = new RECT(2880, -360, 2880 + 3840, -360 + 2160) },
-    };
+        var list = new List<DisplayInfo>
+        {
+            new() { Key = "demo-laptop", Name = "Built-in display", Internal = true, Monitor = 1, Bounds = new RECT(0, 0, 2880, 1800), Primary = true },
+            new() { Key = "demo-monitor", Name = "DELL U2723QE", Monitor = 2, Bounds = new RECT(2880, -360, 2880 + 3840, -360 + 2160) },
+        };
+        // OMBRA_DEMO_TV=1: a third, a TV with a long name, for checking the layout
+        if (Environment.GetEnvironmentVariable("OMBRA_DEMO_TV") == "1")
+            list.Add(new() { Key = "demo-tv", Name = "Living Room OLED Television 77-inch", Monitor = 3, Bounds = new RECT(6720, 0, 6720 + 3840, 2160) });
+        return list;
+    }
     public IBrightness Brightness(DisplayInfo d) => d.Key == "demo-laptop" ? new VirtualBrightness("Brightness control", 80, 40) : new VirtualBrightness("DDC/CI", 70, 6);
     public IOverlay Overlay(DisplayInfo d) => new NoOverlay();
 }

@@ -19,7 +19,7 @@ public static partial class Scenarios
         public void Wait(double s) => Clock.Advance(s);
     }
 
-    static Rig Desk(Action<FakeSystem> arrange = null, Action<Config> configure = null, bool keepJournal = false)
+    static Rig Desk(Action<FakeSystem> arrange = null, Action<Config> configure = null, bool keepJournal = false, Func<IBrightness, IHardwareQueue> queue = null)
     {
         Ui.Reset();
         var clock = new FakeClock(); Ui.Clock = clock;
@@ -30,7 +30,7 @@ public static partial class Scenarios
         var cfg = new Config();
         configure?.Invoke(cfg);
         cfg.Normalize();
-        var dm = new Dimmer(sys, () => cfg, (b, d) => new InlineQueue(b), a => a());
+        var dm = new Dimmer(sys, () => cfg, (b, d) => queue?.Invoke(b) ?? new InlineQueue(b), a => a());
         dm.Start();
         clock.Advance(0.5);
         return new Rig { Dm = dm, Sys = sys, Clock = clock, Cfg = cfg };
@@ -531,6 +531,155 @@ public static partial class Scenarios
         Eq("overlay", d.Prefs("b").Method, "b");
         Eq(15, d.Battery.DimLevel, "battery level");
         Eq(false, d.EachDisplayOnItsOwn, "each on its own");
+    }
+
+    // ---- unusual hardware ---------------------------------------------------------------
+
+    [Scenario("a panel with coarse brightness steps keeps dimming: its rounding isn't someone else's change")]
+    public static void CoarseStepsKeepDimming()
+    {
+        var r = Desk(s => s.Add("laptop", "Built-in display", new FakeBrightness(80) { Steps = 10 }, true));
+        r.Wait(125);
+        Eq(20, r.Hw("laptop").Level, "24% rounded down to the panel's 20%");
+        r.Wait(60);
+        Eq(Stage.Dim, r["laptop"].Stage, "still dimmed a minute later");
+        Eq(20, r.Hw("laptop").Level, "and still at its step");
+        r.Sys.Click();
+        r.Wait(1);
+        Eq(80, r.Hw("laptop").Level, "back");
+    }
+
+    [Scenario("a monitor that takes brightness writes and ignores them is dimmed with the overlay")]
+    public static void IgnoredWritesUseOverlay()
+    {
+        var r = Desk(s => s.Add("monitor", "Monitor", new FakeBrightness(70) { Kind = "DDC/CI", MaxFadeSteps = 6, IgnoresWrites = true }));
+        r.Wait(126);
+        True(r.Overlay("monitor")?.Darkness > 0.6, "the overlay dims it");
+        Eq(null, r["monitor"].Shade.Normal, "no level left to put back");
+        Eq(0, Journal.Read().Count, "nor on disk");
+        r.Sys.Click();
+        r.Wait(1);
+        Eq(0.0, r.Overlay("monitor").Darkness, "clear again");
+        int writes = r.Hw("monitor").Sets.Count;
+        r.Wait(130);
+        Eq(writes, r.Hw("monitor").Sets.Count, "the next dim goes straight to the overlay");
+    }
+
+    [Scenario("a display whose brightness never answers is dimmed with the overlay instead of never")]
+    public static void HungReadUsesOverlay()
+    {
+        var r = Desk(s => s.Add("monitor", "Monitor", new FakeBrightness(70) { Kind = "DDC/CI" }), queue: b => new HungQueue(b));
+        r.Wait(122);
+        True(r.Overlay("monitor") == null || r.Overlay("monitor").Darkness < 0.01, "waiting for the read first");
+        r.Wait(Shade.ReadTimeout + 3);
+        True(r.Overlay("monitor")?.Darkness > 0.6, "then the overlay");
+        Eq(0, r.Hw("monitor").Sets.Count, "the brightness wasn't touched");
+        r.Sys.Click();
+        r.Wait(1);
+        Eq(0.0, r.Overlay("monitor").Darkness, "and it wakes");
+    }
+
+    [Scenario("mirrored displays are both in use when the pointer is on their shared picture")]
+    public static void MirroredBothAwake()
+    {
+        var r = Desk(s =>
+        {
+            var a = s.Add("panel", "Built-in display", new FakeBrightness(80), true);
+            var b = s.Add("projector", "Projector", null);
+            b.Bounds = a.Bounds; b.Monitor = a.Monitor;
+        });
+        for (int i = 0; i < 30; i++) { r.Sys.MoveTo(300 + i * 20 % 200, 300); r.Wait(5); }
+        Eq(Stage.Awake, r["panel"].Stage, "panel");
+        Eq(Stage.Awake, r["projector"].Stage, "the mirror too");
+    }
+
+    [Scenario("a monitor that only answers later (it was off at startup) is found and dimmed with its brightness")]
+    public static void MonitorFoundLater()
+    {
+        var r = Desk(s => { s.Add("laptop", "Built-in display", new FakeBrightness(80), true); s.Add("monitor", "Monitor", null); });
+        Eq(null, r["monitor"].Shade.HardwareKind, "nothing at first");
+        r.Sys.SetHardware("monitor", new FakeBrightness(60) { Kind = "DDC/CI", MaxFadeSteps = 6 });
+        for (int i = 0; i < 130; i++) { r.Sys.MoveTo(2000 + i % 2 * 40, 300); r.Wait(5); }
+        Eq("DDC/CI", r["monitor"].Shade.HardwareKind, "found on a later look");
+        r.Wait(125);
+        Eq(18, r.Hw("monitor").Level, "and dimmed through it");
+    }
+
+    [Scenario("a display unplugged while dimmed, that couldn't be put back then, is put back when it returns")]
+    public static void UnpluggedWhileDimmedRestoredOnReturn()
+    {
+        var r = Desk(TwoDisplays);
+        r.Wait(125);
+        var mon = r.Hw("monitor");
+        var info = r["monitor"].Info;
+        mon.SetFails = true;   // already gone: the write goes nowhere
+        r.Sys.Desk.RemoveAll(d => d.info.Key == "monitor");
+        r.Dm.Refresh();
+        r.Wait(1);
+        Eq(18, mon.Level, "still dimmed, as it left");
+        Eq(60, Journal.Read()["monitor"], "the level to put back is kept");
+        mon.SetFails = false;
+        r.Sys.Desk.Add((info, mon));
+        r.Dm.Refresh();
+        r.Wait(1);
+        Eq(60, mon.Level, "put back when it came back");
+        Eq(false, Journal.Read().ContainsKey("monitor"), "and forgotten");
+    }
+
+    [Scenario("no displays at all, then one plugged in: nothing breaks, and it dims")]
+    public static void NoDisplaysThenOne()
+    {
+        var r = Desk(s => { });
+        r.Wait(200);
+        Eq(0, r.Dm.Displays.Count, "none");
+        r.Sys.Add("tv", "Living room TV", null);
+        r.Dm.Refresh();
+        r.Wait(125);
+        Eq(Stage.Dim, r["tv"].Stage, "the new one dims");
+    }
+
+    [Scenario("a display that moves while dimmed takes its overlay with it")]
+    public static void OverlayFollowsDisplay()
+    {
+        var r = Desk(s => s.Add("tv", "Living room TV", null));
+        r.Wait(125);
+        r.Sys.Desk[0].info.Bounds = new RECT(-1920, 200, 0, 1280);
+        r.Dm.Refresh();
+        r.Wait(1);
+        Eq(-1920, r.Overlay("tv").Bounds.Left, "moved left");
+        Eq(200, r.Overlay("tv").Bounds.Top, "and down");
+    }
+
+    // ---- commands and settings, the unusual paths ----------------------------------------
+
+    [Scenario("Dim now dims a display a video is keeping awake, until that display is used")]
+    public static void DimNowBeatsVideo()
+    {
+        var r = Desk(TwoDisplays);
+        r.Sys.Video = true;
+        r.Sys.Fg = r["laptop"].Info.Monitor;
+        r.Wait(10);
+        r.Dm.DimNow();
+        r.Wait(3);
+        Eq(Stage.Dim, r["laptop"].Stage, "dimmed despite the video");
+        Eq(Stage.Dim, r["monitor"].Stage, "and the other one");
+        r.Sys.MoveTo(400, 400);   // on the laptop
+        r.Wait(1);
+        Eq(Stage.Awake, r["laptop"].Stage, "used again: awake");
+        r.Wait(200);
+        Eq(Hold.Video, r["laptop"].Hold, "and the video holds it again");
+        Eq(Stage.Dim, r["monitor"].Stage, "the monitor nobody touched stays dimmed");
+    }
+
+    [Scenario("the deeper wait pushed below the first lands on the next step, not an odd number")]
+    public static void DeepAfterSnaps()
+    {
+        var p = new Profile { DimAfter = 600, DeepAfter = 300 };
+        p.Normalize();
+        Eq(900.0, p.DeepAfter, "the step after 10 min");
+        p = new Profile { DimAfter = 7200, DeepAfter = 60 };
+        p.Normalize();
+        Eq(7260.0, p.DeepAfter, "past the last step: a minute later");
     }
 
     // ---- updates ------------------------------------------------------------------------

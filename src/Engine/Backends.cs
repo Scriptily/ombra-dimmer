@@ -320,6 +320,18 @@ public sealed unsafe partial class RealSystem : ISystem
         if (list.Count == 0)
             foreach (var (gdi, m) in monitors)
                 list.Add(new DisplayInfo { Key = gdi, Name = "Display", GdiDevice = gdi, Monitor = m.h, Bounds = m.r, Primary = m.primary });
+        // mirrored outputs (two screens showing one picture) are one display: one place on the desktop, one
+        // overlay, and DDC/CI on that HMONITOR reaches both screens
+        list = list.GroupBy(d => d.Monitor).Select(g =>
+        {
+            var first = g.OrderByDescending(d => d.Internal).First();
+            if (g.Count() == 1) return first;
+            first.Name = string.Join(" and ", g.Select(d => d.Name).Distinct());
+            // a laptop panel mirrored to a TV can't be turned down by WMI alone: the overlay dims both
+            first.Internal = false;
+            first.InstanceId = null;
+            return first;
+        }).ToList();
         // two of the same monitor get numbers
         foreach (var g in list.GroupBy(d => d.Name).Where(g => g.Count() > 1))
         {

@@ -35,9 +35,22 @@ public sealed class FakeBrightness : IBrightness
     /// <summary>Seconds a panel takes to report a new level (it animates): until then it reports the old one.</summary>
     public double Lag;
     int was; double setAt = double.NegativeInfinity;
+    /// <summary>The panel only has levels in steps of this much (0 for any level): what's written is rounded down to one.</summary>
+    public int Steps;
+    /// <summary>The monitor accepts every write and changes nothing.</summary>
+    public bool IgnoresWrites;
     public FakeBrightness(int level) { Level = level; }
     public int? Get() { Reads++; return ReadFails ? null : Ui.Clock.Now - setAt < Lag ? was : Level; }
-    public bool Set(int p) { if (SetFails) return false; Sets.Add(p); if (Ui.Clock.Now - setAt >= Lag) was = Level; setAt = Ui.Clock.Now; Level = p; return true; }
+    public bool Set(int p)
+    {
+        if (SetFails) return false;
+        Sets.Add(p);
+        if (IgnoresWrites) return true;
+        if (Ui.Clock.Now - setAt >= Lag) was = Level;
+        setAt = Ui.Clock.Now;
+        Level = Steps > 0 ? p / Steps * Steps : p;
+        return true;
+    }
 }
 
 public sealed class FakeOverlay : IOverlay
@@ -61,6 +74,16 @@ public sealed class InlineQueue(IBrightness dev) : IHardwareQueue
     public void Dispose() { }
 }
 
+/// <summary>A display whose reads never come back (a hung DDC/CI bus); writes still work.</summary>
+public sealed class HungQueue(IBrightness dev) : IHardwareQueue
+{
+    public int Pending => 0;
+    public void Read(Action<int?> done) { }
+    public void Set(int p, Action<bool> done = null) => dev.Set(p);
+    public bool SetAndWait(int p, int timeoutMs) => dev.Set(p);
+    public void Dispose() { }
+}
+
 /// <summary>A desk of displays, a pointer, a keyboard, a battery, as a scenario arranges them.</summary>
 public sealed class FakeSystem : ISystem
 {
@@ -72,6 +95,8 @@ public sealed class FakeSystem : ISystem
     public bool? Battery = false;
     public bool Has = true;
     public readonly List<(DisplayInfo info, FakeBrightness hw)> Desk = new();
+    /// <summary>A display's brightness control as the next probe will find it (a monitor switched on later).</summary>
+    public void SetHardware(string key, FakeBrightness hw) { int i = Desk.FindIndex(d => d.info.Key == key); Desk[i] = (Desk[i].info, hw); }
     public readonly Dictionary<string, FakeOverlay> Overlays = new();
     public int Probes;
 

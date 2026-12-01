@@ -21,7 +21,10 @@ public sealed class Profile
     public void Normalize()
     {
         DimAfter = Math.Clamp(double.IsFinite(DimAfter) ? DimAfter : 120, Config.MinWait, Config.MaxWait);
-        DeepAfter = Math.Clamp(double.IsFinite(DeepAfter) ? DeepAfter : 600, DimAfter + Config.MinGap, Config.MaxWait + Config.MinGap);
+        if (!double.IsFinite(DeepAfter)) DeepAfter = 600;
+        // pushed below the first wait: the next step of the slider after it, not an odd "2.2 min"
+        if (DeepAfter < DimAfter + Config.MinGap) DeepAfter = Config.WaitStops.FirstOrDefault(s => s >= DimAfter + Config.MinGap, DimAfter + 60);
+        DeepAfter = Math.Min(DeepAfter, Config.MaxWait + Config.MinGap);
         DimLevel = Math.Clamp(DimLevel, 5, 90);
         // the deeper stage is darker than the first, or it isn't a deeper stage
         DeepLevel = Math.Clamp(DeepLevel, 0, Math.Max(0, DimLevel - 5));
@@ -46,6 +49,8 @@ public sealed class DisplayPrefs
 public sealed class Config
 {
     public const double MinWait = 10, MaxWait = 4 * 3600, MinGap = 10;
+    /// <summary>The waits the settings offer, in seconds.</summary>
+    public static readonly double[] WaitStops = { 15, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200 };
 
     public int Version { get; set; } = 2;
     /// <summary>Plugged in, or always when there's no battery or <see cref="UseBatteryProfile"/> is off.</summary>

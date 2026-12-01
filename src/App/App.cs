@@ -124,8 +124,10 @@ public sealed unsafe partial class App
             case WM_SHOW_EXISTING: OpenSettings(); return 0;
             case WM_QUIT_APP: Quit("asked to by the setup"); return 0;
             case Win32.WM_WTSSESSION_CHANGE:
-                if (w == Win32.WTS_SESSION_LOCK) { Log.I("app", "locked"); Dimmer.SessionLocked(); }
-                else if (w == Win32.WTS_SESSION_UNLOCK) { Log.I("app", "unlocked"); Dimmer.SessionUnlocked(); }
+                // another user switched in, or this session moved to a remote connection: like locking,
+                // everything goes back to full and waits until the session is back at this PC
+                if ((uint)w is Win32.WTS_SESSION_LOCK or 2 /*CONSOLE_DISCONNECT*/ or 4 /*REMOTE_DISCONNECT*/) { Log.I("app", $"locked or away (0x{w:X})"); Dimmer.SessionLocked(); }
+                else if ((uint)w is Win32.WTS_SESSION_UNLOCK or 1 /*CONSOLE_CONNECT*/) { Log.I("app", $"back (0x{w:X})"); Dimmer.SessionUnlocked(); }
                 return 0;
             case Win32.WM_POWERBROADCAST:
                 if (w == Win32.PBT_APMSUSPEND) { Log.I("app", "going to sleep"); Dimmer.Suspending(); }

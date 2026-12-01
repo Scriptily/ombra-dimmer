@@ -37,7 +37,15 @@ public sealed class Shade : IDisposable
     public bool ForceOverlay;
     /// <summary>The brightness control couldn't be read when it was needed: the overlay stands in until the next look.</summary>
     bool hwFailed;
-    public bool UsesHardware => hw != null && !ForceOverlay && !hwFailed;
+    /// <summary>The display took the writes but its brightness never moved: the overlay dims it until it's looked at again.</summary>
+    bool hwIgnored;
+    public bool UsesHardware => hw != null && !ForceOverlay && !hwFailed && !hwIgnored;
+    /// <summary>What the display reported once a dim settled: panels with coarse steps round what's written (24 becomes 20).</summary>
+    int settled = -1;
+    int readToken;
+    long readTimer;
+    /// <summary>A read this slow means the display isn't answering (a hung DDC/CI bus, a dock): the overlay steps in.</summary>
+    public const double ReadTimeout = 3.0;
 
     /// <summary>The level being shown, 1 = as bright as it was, 0.3 = a third.</summary>
     public double Level { get; private set; } = 1;
@@ -66,11 +74,12 @@ public sealed class Shade : IDisposable
     {
         if (hw != null && Normal != null) RestoreNow();   // a re-probe while turned down: put it back with the old handle first
         hw?.Dispose();
-        hw = queue; HardwareKind = queue == null ? null : kind; hwFailed = false;
+        hw = queue; HardwareKind = queue == null ? null : kind; hwFailed = false; hwIgnored = false;
         Changed?.Invoke(this);
     }
 
     public bool Moving => animTimer != 0 || reading;
+    public bool HasHardware => hw != null;
     public bool Dimmed => Target < 1 || Level < 1;
 
     /// <summary>Fade to <paramref name="fraction"/> of full over <paramref name="seconds"/>.</summary>
@@ -86,8 +95,19 @@ public sealed class Shade : IDisposable
             if (viaHardware && Normal == null)
             {
                 reading = true;
+                int token = ++readToken;
+                readTimer = Ui.After(ReadTimeout, () =>
+                {
+                    if (!reading || token != readToken) return;
+                    reading = false; readToken++;
+                    Log.W("shade", $"{Info.Name}: its brightness didn't answer in {ReadTimeout:0} s; using the overlay this time");
+                    hwFailed = true; viaHardware = false;
+                    StartFade(Target, seconds);
+                });
                 hw.Read(v =>
                 {
+                    if (token != readToken) return;   // too late: the overlay already took over
+                    Ui.Cancel(ref readTimer);
                     reading = false;
                     if (v is not int n)
                     {
@@ -114,7 +134,7 @@ public sealed class Shade : IDisposable
     void StartFade(double to, double seconds)
     {
         Target = to;
-        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds);
+        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds); settled = -1;
         Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
         if (animTimer == 0) Animate(); else { Ui.Cancel(ref animTimer); Animate(); }
     }
@@ -184,13 +204,41 @@ public sealed class Shade : IDisposable
             else { overlay?.SetDarkness(0); Forget(); }
             return;
         }
-        if (viaHardware) driftTimer = Ui.After(DriftEvery, CheckDrift);
+        if (viaHardware) driftTimer = Ui.After(ConfirmAfter, Settle);
+    }
+
+    /// <summary>
+    /// A moment after a dim lands, what the display really shows: that's what later reads are compared with.
+    /// If it shows the level it had before, it took the writes and ignored them (some monitors do): the
+    /// overlay dims it instead.
+    /// </summary>
+    void Settle()
+    {
+        driftTimer = 0;
+        var q = hw; int expect = lastSet;
+        if (!viaHardware || q == null || Target >= 1 || animTimer != 0) return;
+        q.Read(v =>
+        {
+            if (Target >= 1 || animTimer != 0 || !viaHardware || hw != q || lastSet != expect) return;
+            if (v is int got && Normal is int n && Math.Abs(got - n) <= 1 && expect < n - 2)
+            {
+                Log.W("shade", $"{Info.Name}: its brightness stayed at {got}% when set to {expect}%; using the overlay");
+                Journal.Set(Info.Key, null);
+                Normal = null; lastSet = -1; viaHardware = false; hwIgnored = true;
+                double keep = Target;
+                Level = Target = 1;
+                To(keep, 0.4);
+                return;
+            }
+            settled = v ?? expect;
+            driftTimer = Ui.After(DriftEvery, CheckDrift);
+        });
     }
 
     void Forget()
     {
         if (Normal != null) Journal.Set(Info.Key, null);
-        Normal = null; lastSet = -1; viaHardware = false;
+        Normal = null; lastSet = -1; viaHardware = false; settled = -1;
         hwFailed = false;   // a read that failed once (a busy monitor) gets another chance next time
         // the overlay window stays (hidden) for the next dim: making one is cheap, but no need to repeat it
         Changed?.Invoke(this);
@@ -209,7 +257,8 @@ public sealed class Shade : IDisposable
         hw.Read(v =>
         {
             if (Target >= 1 || animTimer != 0 || !viaHardware || lastSet != expect) return;
-            if (v is int got && expect >= 0 && Math.Abs(got - expect) >= DriftTolerance)
+            int baseline = settled >= 0 ? settled : expect;
+            if (v is int got && expect >= 0 && Math.Abs(got - baseline) >= DriftTolerance)
             {
                 Log.I("shade", $"{Info.Name}: brightness changed to {got}% by something else while dimmed; leaving it there");
                 if (Normal != null) Journal.Set(Info.Key, null);
@@ -226,8 +275,8 @@ public sealed class Shade : IDisposable
     /// <summary>Back to full at once, waiting for the hardware (quitting, sleep, sign-out, lock).</summary>
     public void RestoreNow(int timeoutMs = 2500)
     {
-        Ui.Cancel(ref animTimer); Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
-        reading = false;
+        Ui.Cancel(ref animTimer); Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer); Ui.Cancel(ref readTimer);
+        reading = false; readToken++; settled = -1;
         if (Normal is int n && hw != null)
         {
             bool ok = hw.SetAndWait(n, timeoutMs);

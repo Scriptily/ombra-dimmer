@@ -18,6 +18,8 @@ public sealed class DisplayState
     public Stage Stage;
     public Hold Hold;
     public bool Probed;
+    /// <summary>"Dim now" put it down: a video or full-screen hold doesn't lift it again, only activity on it does.</summary>
+    public bool Forced;
     /// <summary>Seconds until it dims, or null when it won't (held, or already dimmed).</summary>
     public double? DimsIn;
 }
@@ -71,6 +73,22 @@ public sealed class Dimmer
         anchor = lastSeen = sys.Cursor;
         Refresh();
         Schedule(0);
+        reprobe = Ui.After(ReprobeEvery, Reprobe);
+    }
+
+    long reprobe;
+    /// <summary>How often displays without a brightness control are asked again.</summary>
+    public const double ReprobeEvery = 600;
+
+    /// <summary>
+    /// A monitor that was off or asleep at startup (or had DDC/CI switched off in its menu) didn't answer
+    /// then and may now: displays still on the overlay are asked again now and then, while awake.
+    /// </summary>
+    void Reprobe()
+    {
+        reprobe = Ui.After(ReprobeEvery, Reprobe);
+        foreach (var d in Displays.ToList())
+            if (d.Probed && !d.Shade.HasHardware && !d.Shade.Dimmed && !d.Shade.Moving) Probe(d);
     }
 
     /// <summary>
@@ -140,7 +158,8 @@ public sealed class Dimmer
 
     void Probe(DisplayState s)
     {
-        s.Probed = false;
+        bool again = s.Probed && s.Shade.HardwareKind == null;
+        if (!again) s.Probed = false;
         var d = s.Info;
         background(() =>
         {
@@ -148,8 +167,15 @@ public sealed class Dimmer
             try { b = sys.Brightness(d); } catch (Exception ex) { Log.W("dimmer", $"{d.Name}: looking for its brightness control failed: {ex.Message}"); }
             Ui.Post(() =>
             {
-                if (!Displays.Contains(s) || s.Info.Monitor != d.Monitor) { (b as IDisposable)?.Dispose(); return; }
-                s.Shade.Attach(b == null ? null : queues(b, d), b?.Kind);
+                if (!Displays.Contains(s) || s.Info.Monitor != d.Monitor || (again && (b == null || s.Shade.Dimmed))) { (b as IDisposable)?.Dispose(); return; }
+                var q = b == null ? null : queues(b, d);
+                if (q != null && !s.Shade.Dimmed && Journal.Read().TryGetValue(d.Key, out int left))
+                {
+                    q.Set(left);
+                    Journal.Set(d.Key, null);
+                    Log.I("dimmer", $"{d.Name} came back still dimmed from before: put back to {left}%");
+                }
+                s.Shade.Attach(q, b?.Kind);
                 if (b != null) s.Shade.hwSteps = b.MaxFadeSteps;
                 s.Probed = true;
                 Log.I("dimmer", $"{d.Name}: {(b == null ? "no brightness control, will use the overlay" : b.Kind)}");
@@ -167,8 +193,9 @@ public sealed class Dimmer
         if (Displays.Any(d => d.Shade.Dimmed)) Schedule(0);
     }
 
-    DisplayState At(POINT p) => Displays.FirstOrDefault(d => d.Info.Bounds.Contains(p.X, p.Y));
-    DisplayState OnMonitor(nint mon) => mon == 0 ? null : Displays.FirstOrDefault(d => d.Info.Monitor == mon);
+    // every display at a point: mirrored displays share one place on the desktop, and both are in use
+    IEnumerable<DisplayState> At(POINT p) => Displays.Where(d => d.Info.Bounds.Contains(p.X, p.Y));
+    IEnumerable<DisplayState> OnMonitor(nint mon) => mon == 0 ? Enumerable.Empty<DisplayState>() : Displays.Where(d => d.Info.Monitor == mon);
 
     void SampleInput(double now, Config c)
     {
@@ -190,25 +217,26 @@ public sealed class Dimmer
             if (dist >= JitterPx)
             {
                 // from one display to another: both saw it
-                if (At(anchor) is { } from) hit.Add(from);
-                if (At(cur) is { } to) hit.Add(to);
+                hit.UnionWith(At(anchor));
+                hit.UnionWith(At(cur));
                 anchor = cur;
             }
             else if (stillReads > 0 && !key)
             {
                 // a click, the wheel, a touch, a pen, or a key Windows kept from us (one typed into an
                 // administrator's window): where the pointer is, and where the focus is
-                if (At(cur) is { } under) hit.Add(under);
-                if (OnMonitor(sys.ForegroundMonitor) is { } fg) hit.Add(fg);
+                hit.UnionWith(At(cur));
+                hit.UnionWith(OnMonitor(sys.ForegroundMonitor));
             }
             // under JitterPx and no key: a resting hand on the mouse. Nothing.
             if (key)
             {
-                var fg = OnMonitor(sys.ForegroundMonitor) ?? At(cur);
-                if (fg != null) hit.Add(fg); else foreach (var d in Displays) hit.Add(d);
+                var fg = OnMonitor(sys.ForegroundMonitor).ToList();
+                if (fg.Count == 0) fg = At(cur).ToList();
+                if (fg.Count > 0) hit.UnionWith(fg); else foreach (var d in Displays) hit.Add(d);
             }
         }
-        foreach (var d in hit) d.LastActive = now;
+        foreach (var d in hit) { d.LastActive = now; d.Forced = false; }
     }
 
     // ---- the loop ------------------------------------------------------------------------
@@ -247,7 +275,7 @@ public sealed class Dimmer
         if (c.AwakeForVideo && SafeDisplayRequired())
         {
             if (fullscreen.Count > 0) video.UnionWith(fullscreen);
-            else if (OnMonitor(sys.ForegroundMonitor) is { } fgd) video.Add(fgd.Info.Monitor);
+            else if (OnMonitor(sys.ForegroundMonitor).FirstOrDefault() is { } fgd) video.Add(fgd.Info.Monitor);
             else foreach (var d in Displays) video.Add(d.Info.Monitor);
         }
         bool paused = Paused;
@@ -262,8 +290,8 @@ public sealed class Dimmer
             else if (Locked) hold = Hold.Locked;
             else if (paused) hold = Hold.Paused;
             else if (!d.Probed) hold = Hold.Probing;
-            else if (c.AwakeForFullscreen && fullscreen.Contains(d.Info.Monitor)) hold = Hold.Fullscreen;
-            else if (video.Contains(d.Info.Monitor)) hold = Hold.Video;
+            else if (c.AwakeForFullscreen && fullscreen.Contains(d.Info.Monitor) && !d.Forced) hold = Hold.Fullscreen;
+            else if (video.Contains(d.Info.Monitor) && !d.Forced) hold = Hold.Video;
             // held displays count as active, so when the hold ends the countdown starts from the beginning
             if (hold != Hold.None) d.LastActive = now;
             double idle = now - d.LastActive;
@@ -303,7 +331,7 @@ public sealed class Dimmer
         double now = Ui.Clock.Now;
         if (Paused) Resume();
         graceUntil = now + Grace;
-        foreach (var d in Displays) if (c.Dims(d.Info.Key)) d.LastActive = Math.Min(d.LastActive, now - prof.DimAfter);
+        foreach (var d in Displays) if (c.Dims(d.Info.Key)) { d.LastActive = Math.Min(d.LastActive, now - prof.DimAfter); d.Forced = true; }
         Log.I("dimmer", "dim now");
         Schedule(0);
     }
@@ -312,7 +340,7 @@ public sealed class Dimmer
     public void WakeAll()
     {
         double now = Ui.Clock.Now;
-        foreach (var d in Displays) d.LastActive = now;
+        foreach (var d in Displays) { d.LastActive = now; d.Forced = false; }
         Schedule(0);
     }
 
@@ -385,7 +413,7 @@ public sealed class Dimmer
     /// <summary>Quitting, or Windows is signing out or shutting down: every display back, and wait for it.</summary>
     public void Stop()
     {
-        Ui.Cancel(ref timer);
+        Ui.Cancel(ref timer); Ui.Cancel(ref reprobe);
         foreach (var d in Displays) { try { d.Shade.Dispose(); } catch (Exception ex) { Log.E("dimmer", "restoring " + d.Info.Name, ex); } }
         Displays.Clear();
     }

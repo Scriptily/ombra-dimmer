@@ -22,4 +22,7 @@ section below is also its GitHub release notes.
 - Brightness always comes back: on lock, before sleep, on quit, at sign-out
   and shutdown. If Ombra is ended while a display is dimmed, the next start
   puts it back, and so does uninstalling.
+- Handles unusual setups: mirrored displays, panels with coarse brightness
+  steps, monitors that ignore brightness commands or stop answering (they get
+  the overlay), and monitors switched on after Ombra started.
 - Updates itself from GitHub releases, checking at startup and once a day.

@@ -54,9 +54,12 @@ public sealed unsafe partial class SettingsWindow
     [LibraryImport("dwmapi.dll")] private static partial int DwmExtendFrameIntoClientArea(nint h, int* margins);
     [LibraryImport("user32.dll")] private static partial int GetSystemMetricsForDpi(int index, uint dpi);
 
+    double opened;
+
     public void Show(string page = null)
     {
         work = app.Cfg.Clone();
+        opened = Ui.Clock.Now;
         if (!Alive) Create();
         if (page != null) GoTo(page);
         if (Win32.IsIconic(hwnd)) Win32.ShowWindow(hwnd, Win32.SW_RESTORE);
@@ -557,8 +560,9 @@ public sealed unsafe partial class SettingsWindow
     /// <summary>A slider over a list of stops (times are easier to pick from 15 s, 30 s, 1 min, ... than from a straight line).</summary>
     void Stops(Layout L, string id, string title, string sub, double value, double[] stops, Func<double, string> fmt, Action<double> set, Action<double, bool> dragging = null, string help = null)
     {
-        var b = LabeledRow(L, id, title, sub, 20 + 64 + 14 + 220 + 24, 52, help);
-        var track = new Box(b.Right - 20 - 64 - 14 - 220, b.CY - 8, 220, 16);
+        float tw = Math.Clamp(L.W - 20 - 64 - 14 - 24 - 230, 110, 220);
+        var b = LabeledRow(L, id, title, sub, 20 + 64 + 14 + tw + 24, 52, help);
+        var track = new Box(b.Right - 20 - 64 - 14 - tw, b.CY - 8, tw, 16);
         int at = 0;
         for (int i = 1; i < stops.Length; i++) if (Math.Abs(stops[i] - value) < Math.Abs(stops[at] - value)) at = i;
         ux.Slider("s:" + id, track, stops.Length < 2 ? 0 : at / (float)(stops.Length - 1), (v, fin) =>
@@ -669,7 +673,8 @@ public sealed unsafe partial class SettingsWindow
         var prof = work.Active(app.Sys.OnBattery == true);
         int dimmed = dm.Displays.Count(d => d.Stage != Stage.Awake);
         int dims = dm.Displays.Count(d => work.Dims(d.Info.Key));
-        string headline = dm.Paused ? "Paused" + (double.IsFinite(dm.PausedUntil) ? " until " + Tray.Clock(dm.PausedUntil) : "")
+        string headline = dm.Displays.Count == 0 ? "Looking for displays"
+            : dm.Paused ? "Paused" + (double.IsFinite(dm.PausedUntil) ? " until " + Tray.Clock(dm.PausedUntil) : "")
             : dims == 0 ? "No display is set to dim"
             : dimmed == 0 ? (dm.Displays.Count == 1 ? "Your display is awake" : "Your displays are awake")
             : dimmed == dm.Displays.Count ? (dm.Displays.Count == 1 ? "Your display is dimmed" : "Your displays are dimmed")
@@ -687,7 +692,8 @@ public sealed unsafe partial class SettingsWindow
         canvas.Fill(stage, Col.White.A(0.045f), 14);
         canvas.Stroke(stage, Col.White.A(0.07f), 14, 1);
         var shown = dm.Displays.OrderBy(d => d.Info.Bounds.Left).ToList();
-        if (shown.Count == 0) Paint.Skeleton(canvas, Box.Centered(stage.CX, stage.CY - 14, 200, 120), 8, Ui.Clock.Now);
+        if (shown.Count == 0 && Ui.Clock.Now - opened < 3) Paint.Skeleton(canvas, Box.Centered(stage.CX, stage.CY - 14, 200, 120), 8, Ui.Clock.Now);
+        else if (shown.Count == 0) canvas.Text("No displays found", stage, 14, Col.White.A(0.55f), FontWeight.Medium, HAlign.Center);
         else
         {
             // sized by their pixel area (a TV bigger than a laptop), all fitting the stage, sitting on one line
@@ -703,19 +709,22 @@ public sealed unsafe partial class SettingsWindow
                 return (w, h);
             }).ToList();
             float total = sizes.Sum(s => s.w) + gap * (shown.Count - 1);
-            float x = stage.CX - total / 2, baseY = stage.Y + 30 + maxScreenH;
+            float tallest = sizes.Max(s => s.h), groupH = tallest + 76;
+            float x = stage.CX - total / 2, baseY = stage.Y + (stage.H - groupH) / 2 + tallest;
             for (int i = 0; i < shown.Count; i++)
             {
                 var d = shown[i];
                 var (w, h) = sizes[i];
                 var screen = new Box(x, baseY - h, w, h);
                 string zid = "dev:" + i;
-                ux.Add(zid, new Box(screen.X - 12, screen.Y - 12, screen.W + 24, stage.Bottom - 8 - (screen.Y - 12)), () => GoTo("Displays"), 12).Tooltip = "Display settings";
+                float nameW = Math.Min(260, w + gap - 14);
+                bool cut = canvas.Measure(d.Info.Name, 13.5f, FontWeight.SemiBold).w > nameW;
+                ux.Add(zid, new Box(screen.X - 12, screen.Y - 12, screen.W + 24, stage.Bottom - 8 - (screen.Y - 12)), () => GoTo("Displays"), 12).Tooltip = cut ? d.Info.Name : "Display settings";
                 float hv = ux.HoverT(zid);
                 Device(d, screen, hv);
                 var (text, dot) = Status(d);
                 float nameY = baseY + 34;
-                canvas.Text(d.Info.Name, new Box(screen.CX - 120, nameY, 240, 20), 13.5f, Col.White.A(0.95f), FontWeight.SemiBold, HAlign.Center);
+                canvas.Text(d.Info.Name, new Box(screen.CX - nameW / 2, nameY, nameW, 20), 13.5f, Col.White.A(0.95f), FontWeight.SemiBold, HAlign.Center);
                 float tw = canvas.Measure(text, 12, FontWeight.Medium).w;
                 canvas.Circle(screen.CX - tw / 2 - 7, nameY + 31, 3.5f, dot);
                 canvas.Text(text, new Box(screen.CX - tw / 2 + 2, nameY + 21, tw + 8, 20), 12, Col.White.A(0.6f), FontWeight.Medium);
@@ -742,7 +751,7 @@ public sealed unsafe partial class SettingsWindow
         var c = canvas;
         screen = screen.Offset(0, -2 * hover);
         float level = ux.Anim("lvl:" + d.Info.Key, d.Shade.Level, SpringSpec.Smooth, 0.001);
-        bool tv = !d.Info.Internal && d.Info.Name.Contains("TV", StringComparison.OrdinalIgnoreCase);
+        bool tv = !d.Info.Internal && (d.Info.Name.Contains("TV", StringComparison.Ordinal) || d.Info.Name.Contains("Television", StringComparison.OrdinalIgnoreCase));
         var metal = Col.Hex(0x3a3a42);
         // stand or base first, behind the screen
         if (d.Info.Internal)
@@ -779,7 +788,7 @@ public sealed unsafe partial class SettingsWindow
         if (moon > 0.01f) c.Icon(Glyph.Moon, pic.CX, pic.CY, 18 * (0.97f + 0.03f * moon), Col.White.A(0.6f * moon));
     }
 
-    static readonly double[] WaitStops = { 15, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200 };
+    static double[] WaitStops => Config.WaitStops;
     static readonly double[] LevelStops = Enumerable.Range(1, 18).Select(i => i * 5.0).ToArray();            // 5% ... 90%
     static readonly double[] DeepLevelStops = Enumerable.Range(0, 18).Select(i => i * 5.0).ToArray();        // 0% ... 85%
     bool editBattery;
