@@ -53,6 +53,7 @@ public sealed unsafe partial class SettingsWindow
 
     [LibraryImport("dwmapi.dll")] private static partial int DwmExtendFrameIntoClientArea(nint h, int* margins);
     [LibraryImport("user32.dll")] private static partial int GetSystemMetricsForDpi(int index, uint dpi);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetLayeredWindowAttributes(nint h, uint key, byte alpha, uint flags);
 
     double opened;
 
@@ -96,11 +97,14 @@ public sealed unsafe partial class SettingsWindow
         hwnd = Win32.CreateWindowExW(Win32.WS_EX_NOREDIRECTIONBITMAP | Win32.WS_EX_APPWINDOW, "Ombra.Settings", "Ombra",
             Win32.WS_OVERLAPPEDWINDOW, area.Left + (area.Width - w) / 2, area.Top + (area.Height - h) / 2, w, h, 0, 0, inst, 0);
         byHwnd[hwnd] = this;
-        // Mica Alt, not acrylic. Acrylic shows the windows behind, so the same window looked different over a
-        // video than over the desktop, and different again maximized: Windows stops drawing windows a
-        // maximized one covers, so its glass only had the wallpaper left. Mica Alt takes its color from the
-        // wallpaper alone, the same in every state, the way Windows' own main windows do.
-        int dark = 1, backdrop = 4 /*DWMSBT_TABBEDWINDOW: Mica Alt*/, round = 2;
+        // Windows' acrylic: the windows behind show through, blurred, a playing video and a scrolling page included.
+        int dark = 1, backdrop = 3 /*DWMSBT_TRANSIENTWINDOW: acrylic*/, round = 2;
+        // 254 of 255 opaque, which no one can see. Browsers stop drawing a window another window covers
+        // completely, and a fully opaque Ombra, maximized over a video, left its glass blurring a window that
+        // had gone blank: flat gray where a normal-sized window showed the video. Browsers don't count a window
+        // that isn't fully opaque as covering them, so the video keeps playing behind the glass.
+        Win32.SetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE, Win32.GetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE) | (nint)Win32.WS_EX_LAYERED);
+        SetLayeredWindowAttributes(hwnd, 0, 254, 2 /*LWA_ALPHA*/);
         Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, 4);
         Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, 4);
         Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, &round, 4);
@@ -268,9 +272,9 @@ public sealed unsafe partial class SettingsWindow
         float W = rc.Width / scale, H = rc.Height / scale;
         // Windows' acrylic is the blurred desktop behind the window; a tint keeps text readable over it,
         // stronger when maximized (a whole screen of wallpaper showing through reads as a wash of color)
-        // a light tint over the Mica: the sidebar a step lighter than the page (higher surfaces are lighter)
-        c.Fill(new Box(0, 0, Side, H), Col.White.A(0.035f));
-        c.Fill(new Box(Side, 0, W - Side, H), Col.Hex(0x18181c, 0.30f));
+        // One tint whatever the window's size (it used to be much heavier maximized)
+        c.Fill(new Box(0, 0, Side, H), Col.Hex(0x202026, 0.62f));
+        c.Fill(new Box(Side, 0, W - Side, H), Col.Hex(0x18181c, 0.74f));
         c.Fill(new Box(Side, 0, 1, H), Col.White.A(0.06f));   // the sidebar's edge, a translucent line
 
         // sidebar
