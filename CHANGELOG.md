@@ -35,3 +35,11 @@ make 1.4.3). Each release's section below is also its GitHub release notes.
   the rest of the window, which looks the same in a normal or maximized window.
 - The log starts each run with the computer's details (Windows, model,
   processor, graphics, screens, power), so a bug report has what it needs.
+
+### VirusTotal
+
+1 of 68 security vendors flagged `OmbraSetup.exe` on 2026-12-01. [Full report](https://www.virustotal.com/gui/file/fc6b7849a92383866ddc26c510deb685a91e0e538a1b3711ecaf2b234277e1f8)
+
+- Bkav: W32.Malware.D7F86D3A
+
+The setup isn't code-signed yet, and a new unsigned program often trips a few engines' heuristics. The source and the build are public, and the SHA-256 in the release notes is the file this report covers.
