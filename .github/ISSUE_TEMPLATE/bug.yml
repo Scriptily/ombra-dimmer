@@ -23,5 +23,5 @@ body:
     id: log
     attributes:
       label: Log (optional)
-      description: The end of %LOCALAPPDATA%\Ombra\ombra.log around the time it happened. Check it for anything you'd rather not share first.
+      description: From %LOCALAPPDATA%\Ombra\ombra.log, the block about your computer at the top of the latest run, and the lines around the time it happened. Check it for anything you'd rather not share first.
       render: text

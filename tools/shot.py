@@ -38,13 +38,30 @@ WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_KEYDOWN = 0x200, 0x201, 0x202, 0x
 WM_QUIT_APP = 0x8000 + 9
 
 
-def find(cls, timeout=15):
+WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+
+
+def own_window(pid, cls):
+    """The window of this class that belongs to our own Ombra, never the user's."""
+    found = []
+    def each(h, _):
+        p = wt.DWORD(); user32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        buf = ctypes.create_unicode_buffer(64); user32.GetClassNameW(h, buf, 64)
+        if p.value == pid and buf.value.startswith(cls): found.append(h)
+        return True
+    user32.EnumWindows(WNDENUMPROC(each), 0)
+    return found[0] if found else None
+
+
+def find(pid, cls, timeout=15):
     end = time.time() + timeout
     while time.time() < end:
-        h = user32.FindWindowW(cls, None)
+        h = own_window(pid, cls)
         if h: return h
         time.sleep(0.1)
-    raise SystemExit(f'{cls} never appeared')
+    raise SystemExit(f'{cls} never appeared in our own Ombra')
 
 
 def capture(hwnd, path):
@@ -107,7 +124,7 @@ def main():
     if not (a.demo or a.dry): raise SystemExit('pass --demo or --dry: this tool never changes the real displays')
     p = subprocess.Popen([a.exe], env=env)
     try:
-        hwnd = find('Ombra.Settings')
+        hwnd = find(p.pid, 'Ombra.Settings')
         time.sleep(a.settle)
         steps = a.steps.split(';') if a.steps else [f'click {c}' for c in a.click] + ([f'shot {a.out}'] if a.out else [])
         for s in steps:
@@ -126,7 +143,7 @@ def main():
             else: raise SystemExit('unknown step ' + s)
     finally:
         if not a.keep:
-            m = user32.FindWindowW('Ombra.Main', None)
+            m = own_window(p.pid, 'Ombra.Main')
             if m: user32.PostMessageW(m, WM_QUIT_APP, 0, 0)
             try: p.wait(8)
             except subprocess.TimeoutExpired: p.kill()

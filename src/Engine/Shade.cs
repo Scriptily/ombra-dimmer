@@ -44,6 +44,8 @@ public sealed class Shade : IDisposable
     int settled = -1;
     int readToken;
     long readTimer;
+    /// <summary>Waking waits this long at most for the display's current level before coming back anyway.</summary>
+    public const double WakeReadTimeout = 0.6;
     /// <summary>A read this slow means the display isn't answering (a hung DDC/CI bus, a dock): the overlay steps in.</summary>
     public const double ReadTimeout = 3.0;
 
@@ -87,6 +89,34 @@ public sealed class Shade : IDisposable
     {
         fraction = Math.Clamp(fraction, 0, 1);
         if (fraction == Target && (animTimer != 0 || reading || Level == fraction)) return;
+        if (fraction >= 1 && viaHardware && Normal != null && hw != null && !reading && animTimer == 0)
+        {
+            // Coming back: what is the display at now? If someone changed it while it was dimmed (Windows'
+            // slider, the brightness keys, the monitor's buttons, another app) and less than a drift check
+            // ago, that's what they want: fading back to the old level would undo it.
+            Target = 1;
+            int baseline = settled >= 0 ? settled : lastSet;
+            var q = hw;
+            reading = true;
+            int token = ++readToken;
+            Ui.Cancel(ref driftTimer);
+            readTimer = Ui.After(WakeReadTimeout, () =>
+            {
+                if (!reading || token != readToken) return;
+                reading = false; readToken++;
+                StartFade(Target, seconds);   // no answer in time: come back as usual
+            });
+            q.Read(v =>
+            {
+                if (token != readToken) return;
+                Ui.Cancel(ref readTimer);
+                reading = false;
+                if (Target >= 1 && v is int got && baseline >= 0 && Math.Abs(got - baseline) >= DriftTolerance) { Adopt(got); return; }
+                StartFade(Target, seconds);
+            });
+            Changed?.Invoke(this);
+            return;
+        }
         Target = fraction;
         if (fraction < 1 && Level >= 1 && !reading)
         {
@@ -258,18 +288,20 @@ public sealed class Shade : IDisposable
         {
             if (Target >= 1 || animTimer != 0 || !viaHardware || lastSet != expect) return;
             int baseline = settled >= 0 ? settled : expect;
-            if (v is int got && expect >= 0 && Math.Abs(got - baseline) >= DriftTolerance)
-            {
-                Log.I("shade", $"{Info.Name}: brightness changed to {got}% by something else while dimmed; leaving it there");
-                if (Normal != null) Journal.Set(Info.Key, null);
-                Normal = null; lastSet = -1; viaHardware = false;
-                Level = Target = 1;
-                Changed?.Invoke(this);
-                Drifted?.Invoke(this, got);
-                return;
-            }
+            if (v is int got && expect >= 0 && Math.Abs(got - baseline) >= DriftTolerance) { Adopt(got); return; }
             driftTimer = Ui.After(DriftEvery, CheckDrift);
         });
+    }
+
+    /// <summary>Someone else set the brightness while it was dimmed: that's the level now, and nothing is put back.</summary>
+    void Adopt(int got)
+    {
+        Log.I("shade", $"{Info.Name}: brightness changed to {got}% by something else while dimmed; leaving it there");
+        if (Normal != null) Journal.Set(Info.Key, null);
+        Normal = null; lastSet = -1; viaHardware = false; settled = -1;
+        Level = Target = 1;
+        Changed?.Invoke(this);
+        Drifted?.Invoke(this, got);
     }
 
     /// <summary>Back to full at once, waiting for the hardware (quitting, sleep, sign-out, lock).</summary>

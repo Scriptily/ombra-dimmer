@@ -264,14 +264,15 @@ public sealed unsafe partial class SettingsWindow
         float W = rc.Width / scale, H = rc.Height / scale;
         // Windows' acrylic is the blurred desktop behind the window; a tint keeps text readable over it,
         // stronger when maximized (a whole screen of wallpaper showing through reads as a wash of color)
-        float max = ux.Anim("set:max", Win32.IsZoomed(hwnd) ? 1 : 0, SpringSpec.Smooth);
-        c.Fill(new Box(0, 0, Side, H), Col.Hex(0x202026, 0.42f + 0.30f * max));
-        c.Fill(new Box(Side, 0, W - Side, H), Col.Hex(0x18181c, 0.58f + 0.26f * max));
+        // One tint whatever the window's size. It was heavier when maximized, so the frosted backdrop showed
+        // much more of what's behind in a normal window than in a maximized one.
+        c.Fill(new Box(0, 0, Side, H), Col.Hex(0x202026, 0.62f));
+        c.Fill(new Box(Side, 0, W - Side, H), Col.Hex(0x18181c, 0.74f));
         c.Fill(new Box(Side, 0, 1, H), Col.White.A(0.06f));   // the sidebar's edge, a translucent line
 
         // sidebar
-        Mark(c, 37, 40, 12);
-        c.Text("Ombra", new Box(58, 26, 150, 28), 18, Col.White, FontWeight.SemiBold);
+        c.Text("Ombra", new Box(24, 22, 190, 30), 18, Col.White, FontWeight.SemiBold);
+        c.Text("Settings", new Box(24, 46, 190, 20), 12, Col.White.A(0.5f), FontWeight.Medium);
         float sy = 86;
         float selY = ux.Anim("set:sel", sy + section * 40, SpringSpec.Snappy);
         c.Fill(new Box(14, selY, 192, 34), Col.White.A(0.1f), 8);
@@ -350,19 +351,23 @@ public sealed unsafe partial class SettingsWindow
         (0.6f, Col.Hex(0x4d84df, a)), (0.8f, Col.Hex(0x7679de, a)), (1f, Col.Hex(0x956ed2, a)),
     };
 
+    /// <summary>A canvas stand-in that tells a layout not to draw the card (it's drawn already).</summary>
+    sealed class NoCard { public readonly Canvas C; public NoCard(Canvas c) { C = c; } }
+
     /// <summary>Row-by-row layout for settings cards.</summary>
     sealed class Layout
     {
         readonly Canvas c; public float X, Y, W;
-        bool inCard;
+        bool inCard; readonly bool noCard;
         public Layout(SettingsWindow s, Canvas c, float x, float y, float w) { this.c = c; X = x; Y = y; W = w; }
+        public Layout(SettingsWindow s, NoCard n, float x, float y, float w) { c = n.C; noCard = true; X = x; Y = y; W = w; }
         public void Header(string t) { End(); c.Text(t.ToUpperInvariant(), new Box(X + 4, Y, W, 18), 11, Col.White.A(0.5f), FontWeight.Bold); Y += 24; }
         public void End() { if (inCard) { inCard = false; Y += 14; } }
         public Box Row(float h = 52)
         {
             inCard = true;
             var b = new Box(X, Y, W, h);
-            c.Fill(b, Col.White.A(0.055f), 8);
+            if (!noCard) c.Fill(b, Col.White.A(0.055f), 8);
             Y += h + 3;
             return b;
         }
@@ -840,8 +845,6 @@ public sealed unsafe partial class SettingsWindow
     void DisplaysPage(Layout L)
     {
         var dm = app.Dimmer;
-        L.Header("Which displays");
-        Seg(L, "which", "Dim", null, new[] { "All displays", "Only the ones I choose" }, new[] { "all", "some" }, work.AllDisplays ? "all" : "some", v => work.AllDisplays = v == "all");
         L.Header("Connected");
         if (dm.Displays.Count == 0)
         {
@@ -849,8 +852,6 @@ public sealed unsafe partial class SettingsWindow
             Paint.Skeleton(canvas, new Box(b.X + 20, b.Y + 16, 200, 12), 6, Ui.Clock.Now);
             Paint.Skeleton(canvas, new Box(b.X + 20, b.Y + 36, 140, 10), 5, Ui.Clock.Now);
         }
-        // the switch for each display only shows while choosing; it slides in rather than popping
-        float choose = ux.Anim("choose", work.AllDisplays ? 0 : 1, SpringSpec.Snappy);
         int lvl = work.Active(app.Sys.OnBattery == true).DimLevel;
         for (int i = 0; i < dm.Displays.Count; i++)
         {
@@ -863,36 +864,37 @@ public sealed unsafe partial class SettingsWindow
                 : d.Shade.HardwareKind == "DDC/CI" ? "Brightness control (DDC/CI)" : "Brightness control";
             char icon = d.Info.Internal ? '' : Glyph.Display;
             const float MethodW = 164, PrevW = 96;
-            float swW = 62 * choose;
-            var row = LabeledRow(L, "d" + i, d.Info.Name, how, swW + MethodW + 10 + PrevW + 8, 64, null, icon);
-            float right = row.Right - 20;
-            bool on = work.AllDisplays || prefs.Dim;
-            if (choose > 0.01f)
-            {
-                canvas.Push(null, choose);
-                ux.Switch("t:d" + i, right - 40, row.CY, on, () => { prefs.Dim = !prefs.Dim; Changed(); }, Accent);
-                canvas.Pop();
-                if (work.AllDisplays) ux.Inert(ux.ZoneCount - 1);
-            }
-            right -= swW;
-            if (!d.Probed) { Paint.Spinner(canvas, right - 16, row.CY, 14, Col.White.A(0.6f), Ui.Clock.Now); L.End(); continue; }
+            const float SwW = 62;
+            bool on = prefs.Dim;
+            // the card itself stays as it is; what's on it dims while the display is off, all but its switch
+            var row = L.Row(Math.Max(64, 0));
+            L.Y -= row.H + 3;
             using (When("dm" + i, on))
             {
-                ChoicePill("m" + i, new Box(right - MethodW, row.CY - 15, MethodW, 30), new[]
+                var inner = LabeledRow(new Layout(this, new NoCard(canvas), L.X, L.Y, L.W), "d" + i, d.Info.Name, how, SwW + MethodW + 10 + PrevW + 8, 64, null, icon);
+                float right = inner.Right - 20 - SwW;
+                if (!d.Probed) Paint.Spinner(canvas, right - 16, row.CY, 14, Col.White.A(0.6f), Ui.Clock.Now);
+                else
                 {
-                    ("Its brightness", "auto", hw, hw ? null : "Not supported"),
-                    ("A dark overlay", "overlay", true, (string)null),
-                }, hw ? prefs.Method : "overlay", v => prefs.Method = v);
-                right -= MethodW + 10;
-                var pp = new Box(right - PrevW, row.CY - 15, PrevW, 30);
-                ux.Pill("b:p" + i, pp, "Preview", () =>
-                {
-                    Ui.Cancel(ref previewEnd);
-                    app.Dimmer.Preview(lvl / 100.0, key);
-                    previewEnd = Ui.After(2.0, () => app.Dimmer.EndPreview());
-                }, Col.White);
-                ux.Find("b:p" + i).Tooltip = $"Shows this display at {lvl}% for a moment";
+                    ChoicePill("m" + i, new Box(right - MethodW, row.CY - 15, MethodW, 30), new[]
+                    {
+                        ("Its brightness", "auto", hw, hw ? null : "Not supported"),
+                        ("A dark overlay", "overlay", true, (string)null),
+                    }, hw ? prefs.Method : "overlay", v => prefs.Method = v);
+                    right -= MethodW + 10;
+                    var pp = new Box(right - PrevW, row.CY - 15, PrevW, 30);
+                    ux.Pill("b:p" + i, pp, "Preview", () =>
+                    {
+                        Ui.Cancel(ref previewEnd);
+                        // it fades down the way dimming will, holds a moment, and comes back
+                        app.Dimmer.Preview(lvl / 100.0, key, gentle: true);
+                        previewEnd = Ui.After(work.FadeOutSeconds + 1.6, () => app.Dimmer.EndPreview());
+                    }, Col.White);
+                    ux.Find("b:p" + i).Tooltip = $"Shows this display at {lvl}% for a moment";
+                }
             }
+            L.Y += row.H + 3;
+            ux.Switch("t:d" + i, row.Right - 60, row.CY, on, () => { prefs.Dim = !prefs.Dim; Changed(); }, Accent);
         }
         L.End();
         L.Note("Its brightness turns the display's own light down, saving power and, on OLED screens, wear. A dark overlay works on any display, TVs included.");

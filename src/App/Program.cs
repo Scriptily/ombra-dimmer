@@ -45,7 +45,7 @@ public static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.E("task", "unobserved task fault", e.Exception); e.SetObserved(); };
 
         // One Ombra per user session. A second launch opens the first one's window.
-        nint mutex = Win32.CreateMutexW(0, true, "Local\\Ombra-" + Environment.UserName);
+        nint mutex = Win32.CreateMutexW(0, true, "Local\\Ombra-" + Environment.UserName + App.Instance);
         bool exists = Marshal.GetLastPInvokeError() == 183 /*ERROR_ALREADY_EXISTS*/;
         if (exists && args.Contains("--updated"))
         {

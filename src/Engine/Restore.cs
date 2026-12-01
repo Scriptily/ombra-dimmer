@@ -26,6 +26,7 @@ public static class Restore
     {
         var sys = new RealSystem();
         Log.I("diag", $"Ombra {typeof(Restore).Assembly.GetName().Version}, Windows {Environment.OSVersion.Version}");
+        Log.I("diag", "\n" + SystemInfo.Describe());
         Log.I("diag", $"battery: {(sys.HasBattery ? "yes" : "no")}, on battery: {sys.OnBattery?.ToString() ?? "unknown"}, display kept on by an app: {sys.DisplayRequired}");
         var list = sys.Displays();
         var full = sys.FullscreenMonitors();

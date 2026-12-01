@@ -59,7 +59,9 @@ public sealed class Config
     public bool UseBatteryProfile { get; set; } = true;
     /// <summary>"gentle", "quick" or "none": how dimming fades out. Waking always fades in quickly.</summary>
     public string Fade { get; set; } = "gentle";
-    public bool AllDisplays { get; set; } = true;
+    /// <summary>Only read from settings saved before each display had its own switch (then: "dim all of them").</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AllDisplays { get; set; }
     public Dictionary<string, DisplayPrefs> Displays { get; set; } = new();
     /// <summary>Activity on one display doesn't keep the others awake.</summary>
     public bool EachDisplayOnItsOwn { get; set; } = true;
@@ -86,7 +88,7 @@ public sealed class Config
     }
 
     /// <summary>Whether this display is one Ombra dims.</summary>
-    public bool Dims(string key) => AllDisplays || (Displays.TryGetValue(key ?? "", out var p) ? p.Dim : true);
+    public bool Dims(string key) => !Displays.TryGetValue(key ?? "", out var p) || p.Dim;
 
     public Config Clone()
     {
@@ -101,6 +103,10 @@ public sealed class Config
         Plugged ??= new(); Battery ??= new();
         // settings from before version 2 kept a paused full-screen video awake by default
         if (Version < 2) { AwakeForFullscreen = false; Version = 2; }
+        // "dim all displays" became a switch on each display: all of them on, as it was
+        Displays ??= new();
+        if (AllDisplays == true) foreach (var p in Displays.Values) if (p != null) p.Dim = true;
+        AllDisplays = null;
         Plugged.Normalize(); Battery.Normalize();
         if (Fade is not ("gentle" or "quick" or "none")) Fade = "gentle";
         Displays ??= new();

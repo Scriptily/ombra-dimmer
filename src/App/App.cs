@@ -12,7 +12,15 @@ namespace Ombra.App;
 /// </summary>
 public sealed unsafe partial class App
 {
-    public const string MainClass = "Ombra.Main";
+    /// <summary>
+    /// A copy run for testing (its own data folder, the demo desk, a dry run) is a separate Ombra: its own
+    /// single-instance lock and window name, so it never hands off to, or is quit in place of, the real one.
+    /// </summary>
+    public static readonly string Instance =
+        Environment.GetEnvironmentVariable("OMBRA_HOME") is { Length: > 0 } h ? "-" + ((uint)StringComparer.OrdinalIgnoreCase.GetHashCode(h)).ToString("x8")
+        : Environment.GetEnvironmentVariable("OMBRA_DEMO") == "1" ? "-demo"
+        : Environment.GetEnvironmentVariable("OMBRA_DRYRUN") == "1" ? "-dry" : "";
+    public static readonly string MainClass = "Ombra.Main" + Instance;
     public const uint WM_SHOW_EXISTING = Win32.WM_APP + 2, WM_TRAY = Win32.WM_APP + 3;
     /// <summary>The setup asks a running copy to close with this before it replaces the files.</summary>
     public const uint WM_QUIT_APP = Win32.WM_APP + 9;
@@ -31,7 +39,25 @@ public sealed unsafe partial class App
     nint hwnd;
     bool quitting;
     uint taskbarCreated;
-    long saveTimer, displayTimer;
+    long saveTimer, displayTimer, displayTimer2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct DEV_BROADCAST_DEVICEINTERFACE { public uint dbcc_size, dbcc_devicetype, dbcc_reserved; public Guid dbcc_classguid; public char dbcc_name; }
+    [LibraryImport("user32.dll", EntryPoint = "RegisterDeviceNotificationW")] private static partial nint RegisterDeviceNotification(nint recipient, void* filter, uint flags);
+
+    /// <summary>
+    /// Monitors arriving and leaving, as devices: heard before Windows has finished arranging the desktop
+    /// around them, so a display shows up in Ombra the moment it's plugged in.
+    /// </summary>
+    void WatchMonitors()
+    {
+        var f = new DEV_BROADCAST_DEVICEINTERFACE
+        {
+            dbcc_size = (uint)sizeof(DEV_BROADCAST_DEVICEINTERFACE), dbcc_devicetype = 5 /*DBT_DEVTYP_DEVICEINTERFACE*/,
+            dbcc_classguid = new Guid("e6f07b5f-ee97-4a90-b076-33f57bf4eaa7"),   // GUID_DEVINTERFACE_MONITOR
+        };
+        if (RegisterDeviceNotification(hwnd, &f, 0 /*DEVICE_NOTIFY_WINDOW_HANDLE*/) == 0) Log.W("app", "monitor plug notifications unavailable; displays are noticed when Windows rearranges them");
+    }
 
     public App(string[] a) { args = a; current = this; }
 
@@ -42,6 +68,8 @@ public sealed unsafe partial class App
     {
         Log.I("app", $"Ombra {Updater.Short(typeof(App).Assembly.GetName().Version)} starting ({string.Join(' ', args)}), data in {Paths.Home}");
         Cfg = Config.Load(Paths.Config);
+        // what this computer is, at the top of the log, for a bug report (off the UI thread: it reads DXGI and the registry)
+        ThreadPool.QueueUserWorkItem(_ => { try { Log.I("app", "\n" + SystemInfo.Describe()); } catch (Exception ex) { Log.W("app", "couldn't describe the computer: " + ex.Message); } });
         // the tray menu follows Windows' dark mode
         try { SetPreferredAppMode(1 /*AllowDark*/); FlushMenuThemes(); } catch { }
 
@@ -57,6 +85,7 @@ public sealed unsafe partial class App
         Ui.Init(hwnd);
         taskbarCreated = Win32.RegisterWindowMessageW("TaskbarCreated");
         Win32.WTSRegisterSessionNotification(hwnd, 0);
+        WatchMonitors();
         // keys pressed anywhere: only that one was, never which (it decides which display the typing is on)
         var rid = new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 6, dwFlags = Win32.RIDEV_INPUTSINK, hwndTarget = hwnd };
         if (!Win32.RegisterRawInputDevices(&rid, 1, (uint)sizeof(RAWINPUTDEVICE))) Log.W("app", "keyboard activity unavailable; typing counts for the display under the pointer");
@@ -136,10 +165,12 @@ public sealed unsafe partial class App
                 return 1;
             case Win32.WM_DISPLAYCHANGE:
             case Win32.WM_DEVICECHANGE:
-                // displays settle over a second or two after a plug or a mode change: look once, after
-                Ui.Cancel(ref displayTimer);
-                displayTimer = Ui.After(1.5, () => Dimmer.Refresh());
-                return null;
+                // a display plugged in or out, or a mode change: look at once, and again once the desktop has
+                // settled (Windows can take a second or two to extend onto a new screen)
+                Ui.Cancel(ref displayTimer); Ui.Cancel(ref displayTimer2);
+                displayTimer = Ui.After(0.2, () => Dimmer.Refresh());
+                displayTimer2 = Ui.After(2.5, () => Dimmer.Refresh());
+                return m == Win32.WM_DEVICECHANGE ? 1 : null;
             case Win32.WM_QUERYENDSESSION: return 1;
             case Win32.WM_ENDSESSION:
                 if (w != 0) { Log.I("app", "Windows is signing out or shutting down"); Shutdown(); }

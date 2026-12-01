@@ -307,7 +307,7 @@ public sealed class Dimmer
             d.Stage = stage; d.Hold = hold;
             double level = hold == Hold.Preview ? previewLevel.Value
                 : stage switch { Stage.Dim => prof.DimLevel / 100.0, Stage.Deep => prof.DeepLevel / 100.0, _ => 1 };
-            double dur = hold == Hold.Preview ? 0.12 : level < d.Shade.Target ? c.FadeOutSeconds : Config.FadeInSeconds;
+            double dur = hold == Hold.Preview && !(previewGentle && level < d.Shade.Target) ? 0.12 : level < d.Shade.Target ? c.FadeOutSeconds : Config.FadeInSeconds;
             d.Shade.To(level, dur);
             d.DimsIn = hold == Hold.None && stage == Stage.Awake ? Math.Max(0, prof.DimAfter - idle) : null;
             if (d.Shade.Dimmed || d.Shade.Moving || stage != Stage.Awake) next = DimPoll;
@@ -370,7 +370,9 @@ public sealed class Dimmer
     }
 
     /// <summary>Shows a level on the displays while a setting is being dragged (one display, or all Ombra dims).</summary>
-    public void Preview(double level, string key = null) { previewLevel = Math.Clamp(level, 0, 1); previewKey = key; Schedule(0); }
+    /// <param name="gentle">fade down at the user's fade setting (a display's Preview button), not at once (a dragged slider)</param>
+    public void Preview(double level, string key = null, bool gentle = false) { previewLevel = Math.Clamp(level, 0, 1); previewKey = key; previewGentle = gentle; Schedule(0); }
+    bool previewGentle;
 
     public void EndPreview()
     {

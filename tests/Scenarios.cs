@@ -416,7 +416,7 @@ public static partial class Scenarios
     [Scenario("only the chosen displays dim when 'all displays' is off")]
     public static void ChosenDisplays()
     {
-        var r = Desk(TwoDisplays, c => { c.AllDisplays = false; c.Prefs("monitor").Dim = false; });
+        var r = Desk(TwoDisplays, c => c.Prefs("monitor").Dim = false);
         r.Wait(130);
         Eq(Stage.Dim, r["laptop"].Stage, "chosen");
         Eq(Hold.Off, r["monitor"].Hold, "not chosen");
@@ -490,6 +490,50 @@ public static partial class Scenarios
         Eq(300.0, Config.Load(f).Plugged.DimAfter, "round trip");
     }
 
+    [Scenario("a brightness changed while dimmed is kept even when someone comes back before the next check")]
+    public static void ChangeJustBeforeWakeKept()
+    {
+        var r = Desk();
+        r.Wait(125);
+        r.Hw("laptop").Level = 55;   // Windows' slider, a moment before the hand reaches the mouse
+        r.Sys.Click();
+        r.Wait(1);
+        Eq(55, r.Hw("laptop").Level, "the new level stays, not the one from before");
+        Eq(Stage.Awake, r["laptop"].Stage, "awake");
+        Eq(0, Journal.Read().Count, "nothing left to put back");
+    }
+
+    [Scenario("a display's Preview fades down the way dimming does; a dragged level shows at once")]
+    public static void PreviewFades()
+    {
+        var r = Desk(s => s.Add("tv", "Living room TV", null));
+        r.Dm.Preview(0.3, "tv", gentle: true);
+        r.Wait(0.5);
+        double mid = r.Overlay("tv").Darkness;
+        True(mid > 0.02 && mid < 0.6, $"partway after half a second of a 2 s fade, got {mid:0.00}");
+        r.Wait(2);
+        True(Math.Abs(r.Overlay("tv").Darkness - 0.7) < 1e-6, "there after the fade");
+        r.Dm.EndPreview();
+        r.Wait(0.5);
+        r.Dm.Preview(0.3, "tv");
+        r.Wait(0.2);
+        True(Math.Abs(r.Overlay("tv").Darkness - 0.7) < 1e-6, "a dragged level is there at once");
+    }
+
+    [Scenario("settings from when there was an 'all displays' choice: every display on, unless it was a choice")]
+    public static void AllDisplaysMigrates()
+    {
+        string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json");
+        File.WriteAllText(f, "{ \"Version\": 2, \"AllDisplays\": true, \"Displays\": { \"tv\": { \"Dim\": false } } }");
+        Eq(true, Config.Load(f).Dims("tv"), "all displays: the TV is on");
+        File.WriteAllText(f, "{ \"Version\": 2, \"AllDisplays\": false, \"Displays\": { \"tv\": { \"Dim\": false } } }");
+        var c = Config.Load(f);
+        Eq(false, c.Dims("tv"), "chosen: the TV stays off");
+        Eq(true, c.Dims("laptop"), "a display not seen before is on");
+        c.Save(f);
+        True(!File.ReadAllText(f).Contains("AllDisplays"), "the old setting is gone from the file");
+    }
+
     [Scenario("a paused full-screen video dims; a playing one keeps its display awake")]
     public static void PausedFullscreenVideoDims()
     {
@@ -520,12 +564,12 @@ public static partial class Scenarios
     public static void ConfigRoundTrip()
     {
         string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json");
-        var c = new Config { AllDisplays = false, Fade = "quick", EachDisplayOnItsOwn = false };
+        var c = new Config { Fade = "quick", EachDisplayOnItsOwn = false };
         c.Prefs("a").Dim = false; c.Prefs("b").Method = "overlay";
         c.Battery.DimLevel = 15;
         c.Save(f);
         var d = Config.Load(f);
-        Eq(false, d.AllDisplays, "all displays");
+        Eq(null, d.AllDisplays, "the old setting isn't written back");
         Eq("quick", d.Fade, "fade");
         Eq(false, d.Prefs("a").Dim, "a");
         Eq("overlay", d.Prefs("b").Method, "b");

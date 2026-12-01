@@ -1,7 +1,9 @@
 # Changelog
 
-Ombra follows [semantic versioning](https://semver.org/). Each release's
-section below is also its GitHub release notes.
+Versions are MAJOR.MINOR.PATCH. The first number changes only for a big
+overhaul, the second whenever a feature is added or removed, and the third
+grows by the number of fixes and changes in a release (three fixes after 1.4.0
+make 1.4.3). Each release's section below is also its GitHub release notes.
 
 ## [Unreleased]
 
@@ -17,6 +19,7 @@ section below is also its GitHub release notes.
 - A display stays awake while a video or a game plays on it. A paused video
   dims, so a still frame doesn't sit on the screen; "Anything full screen"
   keeps those awake too.
+- Each display has its own switch, so any of them can be left alone.
 - Separate settings on battery, a gentle or quick fade, Dim now, and Pause for
   30 minutes, an hour, two hours or until you resume.
 - Brightness always comes back: on lock, before sleep, on quit, at sign-out
@@ -26,3 +29,5 @@ section below is also its GitHub release notes.
   steps, monitors that ignore brightness commands or stop answering (they get
   the overlay), and monitors switched on after Ombra started.
 - Updates itself from GitHub releases, checking at startup and once a day.
+- The log starts each run with the computer's details (Windows, model,
+  processor, graphics, screens, power), so a bug report has what it needs.
