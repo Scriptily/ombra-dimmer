@@ -682,6 +682,21 @@ public static partial class Scenarios
         Eq(Stage.Dim, r["tv"].Stage, "the new one dims");
     }
 
+    [Scenario("a dark overlay goes back on top while dimmed (a taskbar click raised the taskbar over it), and stops once clear")]
+    public static void OverlayStaysOnTop()
+    {
+        var r = Desk(s => s.Add("tv", "Living room TV", null));
+        r.Wait(125);
+        int a = r.Overlay("tv").Raises;
+        r.Wait(3);
+        True(r.Overlay("tv").Raises - a >= 8, $"raised {r.Overlay("tv").Raises - a} times in 3 s while dimmed");
+        r.Sys.Click();
+        r.Wait(1);
+        int b = r.Overlay("tv").Raises;
+        r.Wait(5);
+        Eq(b, r.Overlay("tv").Raises, "not once while clear");
+    }
+
     [Scenario("a display that moves while dimmed takes its overlay with it")]
     public static void OverlayFollowsDisplay()
     {

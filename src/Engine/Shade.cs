@@ -58,7 +58,20 @@ public sealed class Shade : IDisposable
     bool viaHardware;
     int lastSet = -1;
     double fadeFrom = 1, fadeStart, fadeDur;
-    long animTimer, driftTimer, confirmTimer;
+    long animTimer, driftTimer, confirmTimer, raiseTimer;
+    /// <summary>
+    /// How often a dark overlay is put back on top. A click on the taskbar, or a notification, brings that
+    /// window above every other always-on-top one, the overlay included, and it shone bright on a dimmed display.
+    /// </summary>
+    public const double RaiseEvery = 0.3;
+
+    void KeepOnTop()
+    {
+        raiseTimer = 0;
+        if (overlay == null || viaHardware || Level >= 1) return;
+        overlay.Raise();
+        raiseTimer = Ui.After(RaiseEvery, KeepOnTop);
+    }
     /// <summary>How long after the last step the level is read back to confirm it.</summary>
     public const double ConfirmAfter = 0.5;
     bool reading;
@@ -199,6 +212,7 @@ public sealed class Shade : IDisposable
         {
             if (Level < 1 && overlay == null) overlay = makeOverlay(Info);
             overlay?.SetDarkness(1 - Level);
+            if (Level < 1 && raiseTimer == 0) raiseTimer = Ui.After(RaiseEvery, KeepOnTop);
         }
     }
 
@@ -307,7 +321,7 @@ public sealed class Shade : IDisposable
     /// <summary>Back to full at once, waiting for the hardware (quitting, sleep, sign-out, lock).</summary>
     public void RestoreNow(int timeoutMs = 2500)
     {
-        Ui.Cancel(ref animTimer); Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer); Ui.Cancel(ref readTimer);
+        Ui.Cancel(ref animTimer); Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer); Ui.Cancel(ref readTimer); Ui.Cancel(ref raiseTimer);
         reading = false; readToken++; settled = -1;
         if (Normal is int n && hw != null)
         {

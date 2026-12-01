@@ -44,6 +44,8 @@ public interface IOverlay : IDisposable
     /// <summary>0 shows nothing (and the window is hidden), 1 is black.</summary>
     void SetDarkness(double darkness);
     void Move(RECT bounds);
+    /// <summary>Back above every other always-on-top window (the taskbar after a click, a notification).</summary>
+    void Raise();
 }
 
 /// <summary>Everything the engine asks Windows. The real one is <see cref="RealSystem"/>; tests use a fake.</summary>

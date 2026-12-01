@@ -16,6 +16,7 @@ sealed class NoOverlay : IOverlay
 {
     public void SetDarkness(double d) { }
     public void Move(RECT r) { }
+    public void Raise() { }
     public void Dispose() { }
 }
 

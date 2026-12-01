@@ -61,6 +61,8 @@ public sealed class FakeOverlay : IOverlay
     public RECT Bounds;
     public void SetDarkness(double d) { Darkness = d; History.Add(d); }
     public void Move(RECT b) => Bounds = b;
+    public int Raises;
+    public void Raise() => Raises++;
     public void Dispose() => Disposed = true;
 }
 

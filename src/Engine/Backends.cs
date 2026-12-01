@@ -199,6 +199,11 @@ public sealed unsafe partial class OverlayWindow : IOverlay
         }
     }
 
+    public void Raise()
+    {
+        if (hwnd != 0 && shown) Win32.SetWindowPos(hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOACTIVATE | Win32.SWP_NOMOVE | Win32.SWP_NOSIZE);
+    }
+
     public void Move(RECT r)
     {
         bounds = r;
