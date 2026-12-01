@@ -1,0 +1,27 @@
+name: Bug
+description: Something Ombra does wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: displays
+    attributes:
+      label: Your displays
+      description: Run `"%LOCALAPPDATA%\Programs\Ombra\Ombra.exe" --diagnose` in a command prompt and paste what it prints. It lists your displays and how Ombra can dim each one, and changes nothing.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Ombra version
+      description: General -> About
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: The end of %LOCALAPPDATA%\Ombra\ombra.log around the time it happened. Check it for anything you'd rather not share first.
+      render: text

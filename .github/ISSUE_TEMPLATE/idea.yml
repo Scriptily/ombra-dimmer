@@ -1,0 +1,10 @@
+name: Idea
+description: Something Ombra could do better
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Ombra to do?
+    validations:
+      required: true

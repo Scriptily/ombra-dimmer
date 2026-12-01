@@ -1,0 +1,253 @@
+using Ombra.App;
+
+namespace Ombra.Engine;
+
+/// <summary>
+/// Runs a display's brightness calls in order, off the UI thread. Results come back on the UI thread.
+/// Sets coalesce: when a fade has queued several steps and the hardware is slow, only the newest runs,
+/// so a slow monitor falls behind by skipping steps rather than by lagging seconds behind the fade.
+/// </summary>
+public interface IHardwareQueue : IDisposable
+{
+    void Read(Action<int?> done);
+    void Set(int percent, Action<bool> done = null);
+    /// <summary>Sets and waits (quitting, sleep, sign-out): true when it was set within the time.</summary>
+    bool SetAndWait(int percent, int timeoutMs);
+    /// <summary>Sets or reads still waiting to run.</summary>
+    int Pending { get; }
+}
+
+/// <summary>
+/// One display's darkness, on the UI thread: where it is, where it's going, and how it gets there.
+///
+/// With the display's own brightness control it fades the brightness itself, from the level the display
+/// had (read first: it never ramps from a guess, so a display that can't be read is never stepped down
+/// from a made-up level) to that level times the dim fraction, and back. Without one, or when that read
+/// fails, it fades a black overlay instead. Both are animated by the same eased curve.
+/// </summary>
+public sealed class Shade : IDisposable
+{
+    public DisplayInfo Info;
+    readonly Func<DisplayInfo, IOverlay> makeOverlay;
+    IHardwareQueue hw;
+    IOverlay overlay;
+    /// <summary>The display's brightness control was found and works ("Brightness control", "DDC/CI"); null for none.</summary>
+    public string HardwareKind { get; private set; }
+    /// <summary>The settings say to always use the overlay for this display.</summary>
+    public bool ForceOverlay;
+    /// <summary>The brightness control couldn't be read when it was needed: the overlay stands in until the next look.</summary>
+    bool hwFailed;
+    public bool UsesHardware => hw != null && !ForceOverlay && !hwFailed;
+
+    /// <summary>The level being shown, 1 = as bright as it was, 0.3 = a third.</summary>
+    public double Level { get; private set; } = 1;
+    public double Target { get; private set; } = 1;
+    /// <summary>The brightness to go back to, while the hardware is turned down.</summary>
+    public int? Normal { get; private set; }
+    /// <summary>Overlay or hardware: which one this shade is currently darkening (decided when a dim starts).</summary>
+    bool viaHardware;
+    int lastSet = -1;
+    double fadeFrom = 1, fadeStart, fadeDur;
+    long animTimer, driftTimer, confirmTimer;
+    /// <summary>How long after the last step the level is read back to confirm it.</summary>
+    public const double ConfirmAfter = 0.5;
+    bool reading;
+    /// <summary>The display's brightness was changed by something else while dimmed (keys, Windows, the monitor's buttons).</summary>
+    public event Action<Shade, int> Drifted;
+    public event Action<Shade> Changed;
+    public const double DriftEvery = 2.0;
+    /// <summary>How far a read may differ from what was set before it counts as someone else's change (some panels round).</summary>
+    public const int DriftTolerance = 3;
+
+    public Shade(DisplayInfo info, Func<DisplayInfo, IOverlay> overlays) { Info = info; makeOverlay = overlays; }
+
+    /// <summary>The probe found the display's brightness control (or none: null).</summary>
+    public void Attach(IHardwareQueue queue, string kind)
+    {
+        if (hw != null && Normal != null) RestoreNow();   // a re-probe while turned down: put it back with the old handle first
+        hw?.Dispose();
+        hw = queue; HardwareKind = queue == null ? null : kind; hwFailed = false;
+        Changed?.Invoke(this);
+    }
+
+    public bool Moving => animTimer != 0 || reading;
+    public bool Dimmed => Target < 1 || Level < 1;
+
+    /// <summary>Fade to <paramref name="fraction"/> of full over <paramref name="seconds"/>.</summary>
+    public void To(double fraction, double seconds)
+    {
+        fraction = Math.Clamp(fraction, 0, 1);
+        if (fraction == Target && (animTimer != 0 || reading || Level == fraction)) return;
+        Target = fraction;
+        if (fraction < 1 && Level >= 1 && !reading)
+        {
+            // a fresh dim: decide how, and for hardware, learn the level to come back to first
+            viaHardware = UsesHardware;
+            if (viaHardware && Normal == null)
+            {
+                reading = true;
+                hw.Read(v =>
+                {
+                    reading = false;
+                    if (v is not int n)
+                    {
+                        Log.W("shade", $"{Info.Name}: couldn't read its brightness; using the overlay this time");
+                        hwFailed = true; viaHardware = false;
+                    }
+                    else
+                    {
+                        Normal = n; lastSet = n;   // it's at n now: no need to write that again
+                        // on disk before the first step down: if Ombra dies now, the next start puts it back
+                        Journal.Set(Info.Key, n);
+                        Log.I("shade", $"{Info.Name}: was at {n}%");
+                    }
+                    StartFade(Target, seconds);
+                });
+                Changed?.Invoke(this);
+                return;
+            }
+        }
+        if (reading) return;   // the read's callback starts the fade toward the newest target
+        StartFade(fraction, seconds);
+    }
+
+    void StartFade(double to, double seconds)
+    {
+        Target = to;
+        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds);
+        Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
+        if (animTimer == 0) Animate(); else { Ui.Cancel(ref animTimer); Animate(); }
+    }
+
+    double StepInterval => viaHardware ? Math.Max(0.04, fadeDur / Math.Max(1, MaxSteps)) : 1 / 60.0;
+    int MaxSteps => viaHardware ? hwSteps : 120;
+    /// <summary>Set by the probe from the hardware (DDC/CI monitors get few).</summary>
+    public int hwSteps = 40;
+
+    void Animate()
+    {
+        animTimer = 0;
+        double t = fadeDur <= 0 ? 1 : Math.Clamp((Ui.Clock.Now - fadeStart) / fadeDur, 0, 1);
+        // slow in, slow out
+        double e = -(Math.Cos(Math.PI * t) - 1) / 2;
+        Level = fadeFrom + (Target - fadeFrom) * e;
+        if (t >= 1) Level = Target;
+        Apply(t >= 1);
+        if (t < 1) animTimer = Ui.After(StepInterval, Animate);
+        else Arrived();
+        Changed?.Invoke(this);
+    }
+
+    void Apply(bool final)
+    {
+        if (viaHardware && Normal is int n && hw != null)
+        {
+            int pct = Percent(n, Level);
+            if (pct != lastSet) { lastSet = pct; hw.Set(pct); }
+        }
+        else
+        {
+            if (Level < 1 && overlay == null) overlay = makeOverlay(Info);
+            overlay?.SetDarkness(1 - Level);
+        }
+    }
+
+    /// <summary>The hardware level for a fraction of the normal level: never below 0, and 0 only when asked for 0.</summary>
+    public static int Percent(int normal, double fraction)
+    {
+        if (fraction >= 1) return normal;
+        int p = (int)Math.Round(normal * fraction, MidpointRounding.AwayFromZero);
+        return fraction > 0 && normal > 0 ? Math.Max(1, p) : Math.Max(0, p);
+    }
+
+    void Arrived()
+    {
+        if (Level >= 1)
+        {
+            if (viaHardware && Normal is int n && hw != null)
+            {
+                // confirm it's really back (a step can be lost: a busy monitor, a driver hiccup) before forgetting
+                // the level. Not at once: what a panel reports lags its last change by a few milliseconds.
+                var q = hw;
+                confirmTimer = Ui.After(ConfirmAfter, () =>
+                {
+                    confirmTimer = 0;
+                    if (Target < 1 || hw != q) return;   // dimming again already, or the display was looked at anew
+                    q.Read(v =>
+                    {
+                        if (Target < 1) return;
+                        if (v is int got && Math.Abs(got - n) > 1) { Log.W("shade", $"{Info.Name}: came back at {got}% instead of {n}%; setting it again"); q.Set(n); }
+                        Forget();
+                    });
+                });
+            }
+            else { overlay?.SetDarkness(0); Forget(); }
+            return;
+        }
+        if (viaHardware) driftTimer = Ui.After(DriftEvery, CheckDrift);
+    }
+
+    void Forget()
+    {
+        if (Normal != null) Journal.Set(Info.Key, null);
+        Normal = null; lastSet = -1; viaHardware = false;
+        hwFailed = false;   // a read that failed once (a busy monitor) gets another chance next time
+        // the overlay window stays (hidden) for the next dim: making one is cheap, but no need to repeat it
+        Changed?.Invoke(this);
+    }
+
+    /// <summary>
+    /// While dimmed, someone else may set the brightness (the brightness keys, Windows' slider or adaptive
+    /// brightness, the monitor's own buttons). That's what they want now: Ombra lets it be instead of fading
+    /// back to a level from before.
+    /// </summary>
+    void CheckDrift()
+    {
+        driftTimer = 0;
+        if (!viaHardware || hw == null || Target >= 1 || animTimer != 0 || hw.Pending > 0) { if (Target < 1 && viaHardware) driftTimer = Ui.After(DriftEvery, CheckDrift); return; }
+        int expect = lastSet;
+        hw.Read(v =>
+        {
+            if (Target >= 1 || animTimer != 0 || !viaHardware || lastSet != expect) return;
+            if (v is int got && expect >= 0 && Math.Abs(got - expect) >= DriftTolerance)
+            {
+                Log.I("shade", $"{Info.Name}: brightness changed to {got}% by something else while dimmed; leaving it there");
+                if (Normal != null) Journal.Set(Info.Key, null);
+                Normal = null; lastSet = -1; viaHardware = false;
+                Level = Target = 1;
+                Changed?.Invoke(this);
+                Drifted?.Invoke(this, got);
+                return;
+            }
+            driftTimer = Ui.After(DriftEvery, CheckDrift);
+        });
+    }
+
+    /// <summary>Back to full at once, waiting for the hardware (quitting, sleep, sign-out, lock).</summary>
+    public void RestoreNow(int timeoutMs = 2500)
+    {
+        Ui.Cancel(ref animTimer); Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
+        reading = false;
+        if (Normal is int n && hw != null)
+        {
+            bool ok = hw.SetAndWait(n, timeoutMs);
+            Log.I("shade", $"{Info.Name}: put back to {n}%{(ok ? "" : " (not confirmed in time)")}");
+            // the journal keeps it only if it may not have worked, so the next start tries again
+            if (ok) Journal.Set(Info.Key, null);
+        }
+        overlay?.SetDarkness(0);
+        Normal = null; lastSet = -1; viaHardware = false;
+        Level = Target = 1;
+        Changed?.Invoke(this);
+    }
+
+    /// <summary>The display moved or changed size.</summary>
+    public void Moved(DisplayInfo info) { Info = info; overlay?.Move(info.Bounds); }
+
+    public void Dispose()
+    {
+        RestoreNow();
+        overlay?.Dispose(); overlay = null;
+        hw?.Dispose(); hw = null;
+    }
+}

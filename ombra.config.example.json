@@ -1,0 +1,27 @@
+{
+  "Version": 1,
+  "Plugged": {
+    "DimAfter": 120,
+    "DimLevel": 30,
+    "Deep": true,
+    "DeepAfter": 600,
+    "DeepLevel": 10
+  },
+  "Battery": {
+    "DimAfter": 60,
+    "DimLevel": 20,
+    "Deep": true,
+    "DeepAfter": 300,
+    "DeepLevel": 5
+  },
+  "UseBatteryProfile": true,
+  "Fade": "gentle",
+  "AllDisplays": true,
+  "Displays": {},
+  "EachDisplayOnItsOwn": true,
+  "AwakeForFullscreen": true,
+  "AwakeForVideo": true,
+  "StartWithWindows": true,
+  "AutoUpdate": true,
+  "FadeOutSeconds": 2
+}

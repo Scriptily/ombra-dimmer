@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <RootNamespace>Ombra</RootNamespace>
+    <AssemblyName>Ombra</AssemblyName>
+    <AssemblyTitle>Ombra</AssemblyTitle>
+    <!-- What Windows shows in the file's properties. -->
+    <Product>Ombra</Product>
+    <Company>Ombra</Company>
+    <Copyright>Copyright (C) 2026 Ombra contributors. GPL-3.0.</Copyright>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>assets\ombra.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+
+    <!-- NativeAOT-safe throughout (LibraryImport, raw COM vtables, source-generated
+         JSON): one native program with no runtime to install, that starts in a
+         blink and sits in a few MB while it waits. -->
+    <SelfContained>true</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <IsAotCompatible>true</IsAotCompatible>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB1054;CS8981;CA2101;IL2050</NoWarn>
+  </PropertyGroup>
+
+  <!-- `dotnet publish -p:Aot=true` (build.ps1 does) once MSVC's linker is present. -->
+  <PropertyGroup Condition="'$(Aot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>true</StackTraceSupport>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src\**\*.cs" />
+    <!-- Only what the app loads at run time: the logo and README images stay out of the install. -->
+    <None Include="assets\ombra.ico;assets\tray-*.ico" CopyToOutputDirectory="PreserveNewest" LinkBase="assets" />
+    <InternalsVisibleTo Include="Ombra.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Vortice.Direct2D1" Version="3.8.3" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+    <PackageReference Include="Vortice.DirectComposition" Version="3.8.3" />
+  </ItemGroup>
+
+</Project>

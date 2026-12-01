@@ -1,0 +1,13 @@
+# local instructions and real settings never go public
+CLAUDE.md
+*.config.json
+!*.config.example.json
+*.config.json.broken
+restore.json
+*.log
+bin/
+obj/
+dist/
+publish/
+.work/
+__pycache__/

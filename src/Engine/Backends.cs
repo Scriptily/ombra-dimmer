@@ -1,0 +1,347 @@
+using System.Runtime.InteropServices;
+using Ombra.App;
+using Ombra.Native;
+
+namespace Ombra.Engine;
+
+/// <summary>A laptop or tablet panel, through Windows' own brightness control (WMI root\WMI).</summary>
+public sealed class WmiPanel : IBrightness, IDisposable
+{
+    readonly string instance;
+    nint svc;
+    string methodsPath;
+    public string Kind => "Brightness control";
+    public int MaxFadeSteps => 40;
+
+    WmiPanel(string instanceId) { instance = instanceId; }
+
+    /// <summary>The panel's control, if WMI has one for it and it answers; null otherwise.</summary>
+    public static WmiPanel Open(DisplayInfo d)
+    {
+        var p = new WmiPanel(d.InstanceId);
+        try
+        {
+            if (p.Get() is int v) { Log.D("wmi", $"{d.Name}: WMI brightness answers ({v}%)"); return p; }
+        }
+        catch (Exception ex) { Log.D("wmi", $"{d.Name}: no WMI brightness: {ex.Message}"); }
+        p.Dispose();
+        return null;
+    }
+
+    nint Svc() => svc != 0 ? svc : svc = Wmi.Connect();
+
+    /// <summary>
+    /// Which WMI instance is this panel. Matched by its device instance (the same id Windows' display
+    /// configuration gives); a single active instance is taken when the id didn't come through.
+    /// </summary>
+    nint Pick(List<nint> objs)
+    {
+        nint pick = 0;
+        if (!string.IsNullOrEmpty(instance))
+            pick = objs.FirstOrDefault(o => Wmi.Get(o, "InstanceName") is string n && n.StartsWith(instance, StringComparison.OrdinalIgnoreCase));
+        if (pick == 0 && objs.Count == 1) pick = objs[0];
+        return pick;
+    }
+
+    public int? Get()
+    {
+        var objs = Wmi.Query(Svc(), "SELECT InstanceName, CurrentBrightness FROM WmiMonitorBrightness WHERE Active=TRUE");
+        try { nint o = Pick(objs); return o == 0 ? null : Wmi.Get(o, "CurrentBrightness") as int?; }
+        finally { foreach (var o in objs) Wmi.Release(o); }
+    }
+
+    public bool Set(int percent)
+    {
+        if (methodsPath == null)
+        {
+            var objs = Wmi.Query(Svc(), "SELECT __PATH, InstanceName FROM WmiMonitorBrightnessMethods WHERE Active=TRUE");
+            try { nint o = Pick(objs); methodsPath = o == 0 ? null : Wmi.Get(o, "__PATH") as string; }
+            finally { foreach (var o in objs) Wmi.Release(o); }
+            if (methodsPath == null) return false;
+        }
+        Wmi.Call(Svc(), "WmiMonitorBrightnessMethods", methodsPath, "WmiSetBrightness", ("Timeout", 0, false), ("Brightness", Math.Clamp(percent, 0, 100), true));
+        return true;
+    }
+
+    public void Dispose() { Wmi.Release(svc); svc = 0; }
+}
+
+/// <summary>An external monitor's brightness over DDC/CI (the VESA control channel in the video cable).</summary>
+public sealed unsafe partial class DdcMonitor : IBrightness, IDisposable
+{
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
+    struct PHYSICAL_MONITOR { public nint Handle; public fixed char Description[128]; }
+    [LibraryImport("dxva2.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetNumberOfPhysicalMonitorsFromHMONITOR(nint mon, out uint count);
+    [LibraryImport("dxva2.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetPhysicalMonitorsFromHMONITOR(nint mon, uint count, PHYSICAL_MONITOR* monitors);
+    [LibraryImport("dxva2.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool DestroyPhysicalMonitors(uint count, PHYSICAL_MONITOR* monitors);
+    [LibraryImport("dxva2.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetVCPFeatureAndVCPFeatureReply(nint h, byte code, out uint type, out uint current, out uint max);
+    [LibraryImport("dxva2.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetVCPFeature(nint h, byte code, uint value);
+    const byte Luminance = 0x10;
+
+    PHYSICAL_MONITOR[] mons;
+    uint max = 100;
+    public string Kind => "DDC/CI";
+    /// <summary>Each write takes about 50 ms, and some monitors store every one: a fade takes a few big steps.</summary>
+    public int MaxFadeSteps => 6;
+
+    public static DdcMonitor Open(DisplayInfo d)
+    {
+        if (d.Monitor == 0 || !GetNumberOfPhysicalMonitorsFromHMONITOR(d.Monitor, out uint n) || n == 0) return null;
+        var arr = new PHYSICAL_MONITOR[n];
+        fixed (PHYSICAL_MONITOR* p = arr) if (!GetPhysicalMonitorsFromHMONITOR(d.Monitor, n, p)) return null;
+        var m = new DdcMonitor { mons = arr };
+        // a monitor with DDC/CI switched off (or a TV) doesn't answer: that's the overlay's job then
+        if (m.Get() is int v) { Log.D("ddc", $"{d.Name}: DDC/CI answers ({v}%, max {m.max})"); return m; }
+        m.Dispose();
+        return null;
+    }
+
+    public int? Get()
+    {
+        // the bus is shared and slow: a read that collides with something else fails, so try a few times
+        for (int i = 0; i < 3; i++)
+        {
+            if (GetVCPFeatureAndVCPFeatureReply(mons[0].Handle, Luminance, out _, out uint cur, out uint mx) && mx > 0)
+            {
+                max = mx;
+                return (int)Math.Round(cur * 100.0 / mx);
+            }
+            Thread.Sleep(40);
+        }
+        return null;
+    }
+
+    public bool Set(int percent)
+    {
+        uint v = (uint)Math.Round(Math.Clamp(percent, 0, 100) * max / 100.0);
+        bool ok = false;
+        // a cloned output (two monitors showing the same picture) has one handle each
+        foreach (var m in mons)
+            for (int i = 0; i < 2 && !(ok |= SetVCPFeature(m.Handle, Luminance, v)); i++) Thread.Sleep(40);
+        return ok;
+    }
+
+    public void Dispose()
+    {
+        if (mons == null) return;
+        fixed (PHYSICAL_MONITOR* p = mons) DestroyPhysicalMonitors((uint)mons.Length, p);
+        mons = null;
+    }
+}
+
+/// <summary>
+/// A black window over a whole display that clicks go straight through, faded with its own opacity
+/// (Windows composes it: no drawing, no GPU work of ours). It never takes focus or the keyboard.
+/// </summary>
+public sealed unsafe partial class OverlayWindow : IOverlay
+{
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetLayeredWindowAttributes(nint h, uint key, byte alpha, uint flags);
+    [LibraryImport("gdi32.dll")] private static partial nint GetStockObject(int i);
+    static bool registered;
+    nint hwnd;
+    RECT bounds;
+    bool shown;
+    byte lastAlpha;
+
+    public OverlayWindow(RECT r) { bounds = r; }
+
+    [UnmanagedCallersOnly]
+    static nint Proc(nint h, uint m, nint w, nint l)
+    {
+        switch (m)
+        {
+            case 0x84: return -1;                 // WM_NCHITTEST: HTTRANSPARENT, clicks pass through
+            case 0x21: return 3;                  // WM_MOUSEACTIVATE: MA_NOACTIVATE
+            case Win32.WM_DPICHANGED: return 0;   // it covers the display in pixels; no resizing for DPI
+        }
+        return Win32.DefWindowProcW(h, m, w, l);
+    }
+
+    void Create()
+    {
+        nint inst = Win32.GetModuleHandleW(null);
+        if (!registered)
+        {
+            fixed (char* name = "Ombra.Overlay")
+            {
+                var wc = new WNDCLASSEXW { cbSize = (uint)sizeof(WNDCLASSEXW), lpfnWndProc = &Proc, hInstance = inst, lpszClassName = name, hbrBackground = GetStockObject(4 /*BLACK_BRUSH*/) };
+                Win32.RegisterClassExW(&wc);
+            }
+            registered = true;
+        }
+        const uint NOACTIVATE = 0x08000000;
+        hwnd = Win32.CreateWindowExW(Win32.WS_EX_LAYERED | Win32.WS_EX_TRANSPARENT | Win32.WS_EX_TOPMOST | Win32.WS_EX_TOOLWINDOW | NOACTIVATE,
+            "Ombra.Overlay", "Ombra", Win32.WS_POPUP, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0, 0, inst, 0);
+        SetLayeredWindowAttributes(hwnd, 0, 0, 2 /*LWA_ALPHA*/);
+    }
+
+    public void SetDarkness(double darkness)
+    {
+        byte a = (byte)Math.Round(Math.Clamp(darkness, 0, 1) * 255);
+        if (a == 0)
+        {
+            if (shown && hwnd != 0) { Win32.ShowWindow(hwnd, Win32.SW_HIDE); shown = false; }
+            lastAlpha = 0;
+            return;
+        }
+        if (hwnd == 0) Create();
+        if (a != lastAlpha) { SetLayeredWindowAttributes(hwnd, 0, a, 2); lastAlpha = a; }
+        if (!shown)
+        {
+            // above everything, including windows that went topmost since the last time
+            Win32.SetWindowPos(hwnd, Win32.HWND_TOPMOST, bounds.Left, bounds.Top, bounds.Width, bounds.Height, Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
+            shown = true;
+        }
+    }
+
+    public void Move(RECT r)
+    {
+        bounds = r;
+        if (hwnd != 0) Win32.SetWindowPos(hwnd, 0, r.Left, r.Top, r.Width, r.Height, Win32.SWP_NOACTIVATE | Win32.SWP_NOZORDER);
+    }
+
+    public void Dispose() { if (hwnd != 0) Win32.DestroyWindow(hwnd); hwnd = 0; shown = false; }
+}
+
+/// <summary>The real Windows behind <see cref="ISystem"/>.</summary>
+public sealed unsafe partial class RealSystem : ISystem
+{
+    [LibraryImport("powrprof.dll")] private static partial uint CallNtPowerInformation(int level, void* input, uint inLen, void* output, uint outLen);
+    const int SystemExecutionState = 16;
+    const uint ES_DISPLAY_REQUIRED = 0x2;
+
+    public uint LastInputTick { get { var li = new LASTINPUTINFO { cbSize = 8 }; return Win32.GetLastInputInfo(ref li) ? li.dwTime : 0; } }
+    public POINT Cursor => Win32.GetCursorPos(out var p) ? p : default;
+
+    public nint ForegroundMonitor
+    {
+        get { nint fg = Win32.GetForegroundWindow(); return fg == 0 ? 0 : Win32.MonitorFromWindow(fg, Win32.MONITOR_DEFAULTTONULL); }
+    }
+
+    static readonly string[] Shell = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "Ombra.Overlay" };
+
+    /// <summary>
+    /// Each display's topmost app window, and whether it covers that display completely (taskbar strip
+    /// included, which a maximized window doesn't). Click-through and tool windows (overlays, docks, other
+    /// little always-on-top things) are looked past, so they can't hide a full-screen video beneath them.
+    /// </summary>
+    public HashSet<nint> FullscreenMonitors()
+    {
+        var mons = new Dictionary<nint, RECT>();
+        foreach (var d in lastDisplays) mons[d.Monitor] = d.Bounds;
+        var full = new HashSet<nint>();
+        if (mons.Count == 0) return full;
+        var decided = new HashSet<nint>();
+        uint me = (uint)Environment.ProcessId;
+        for (nint h = Win32.GetTopWindow(0); h != 0 && decided.Count < mons.Count; h = Win32.GetWindow(h, 2 /*GW_HWNDNEXT*/))
+        {
+            if (!Win32.IsWindowVisible(h) || Win32.IsIconic(h) || Win32.IsCloaked(h)) continue;
+            long ex = Win32.GetWindowLongPtr(h, Win32.GWL_EXSTYLE);
+            if ((ex & (Win32.WS_EX_TRANSPARENT | Win32.WS_EX_TOOLWINDOW | 0x08000000 /*NOACTIVATE*/)) != 0) continue;
+            Win32.GetWindowThreadProcessId(h, out uint pid);
+            if (pid == me || Shell.Contains(Win32.ClassName(h))) continue;
+            if (!Win32.GetWindowRect(h, out var r) || r.Width <= 0 || r.Height <= 0) continue;
+            foreach (var (mon, m) in mons)
+            {
+                if (decided.Contains(mon) || !r.Intersects(m)) continue;
+                decided.Add(mon);
+                if (r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom) full.Add(mon);
+            }
+        }
+        return full;
+    }
+    List<DisplayInfo> lastDisplays = new();
+
+    /// <summary>
+    /// Whether any app has asked Windows to keep the display on: video players and browsers playing video
+    /// do, presentations do. It's the same request that stops Windows' own screen-off timer.
+    /// </summary>
+    public bool DisplayRequired
+    {
+        get { uint s = 0; return CallNtPowerInformation(SystemExecutionState, null, 0, &s, 4) == 0 && (s & ES_DISPLAY_REQUIRED) != 0; }
+    }
+
+    public bool? OnBattery => Win32.GetSystemPowerStatus(out var s) ? s.ACLineStatus switch { 0 => true, 1 => false, _ => null } : null;
+    public bool HasBattery => Win32.GetSystemPowerStatus(out var s) && (s.BatteryFlag & 128) == 0 && s.BatteryFlag != 255;
+
+    public IBrightness Brightness(DisplayInfo d)
+    {
+        if (d.Internal && WmiPanel.Open(d) is { } w) return w;
+        return DdcMonitor.Open(d);
+    }
+
+    public IOverlay Overlay(DisplayInfo d) => new OverlayWindow(d.Bounds);
+
+    public List<DisplayInfo> Displays()
+    {
+        var monitors = new Dictionary<string, (nint h, RECT r, bool primary)>(StringComparer.OrdinalIgnoreCase);
+        Win32.EnumDisplayMonitors(0, 0, &EnumMonitor, 0);
+        foreach (var h in enumerated)
+        {
+            var mi = new MONITORINFOEXW { cbSize = (uint)sizeof(MONITORINFOEXW) };
+            if (Win32.GetMonitorInfo(h, &mi)) monitors[new string(mi.szDevice)] = (h, mi.rcMonitor, (mi.dwFlags & Win32.MONITORINFOF_PRIMARY) != 0);
+        }
+        enumerated.Clear();
+        var list = new List<DisplayInfo>();
+        try
+        {
+            if (Win32.GetDisplayConfigBufferSizes(Win32.QDC_ONLY_ACTIVE_PATHS, out uint np, out uint nm) == 0)
+            {
+                var paths = new DISPLAYCONFIG_PATH_INFO[np]; var modes = new DISPLAYCONFIG_MODE_INFO[nm];
+                fixed (DISPLAYCONFIG_PATH_INFO* pp = paths) fixed (DISPLAYCONFIG_MODE_INFO* pm = modes)
+                    if (Win32.QueryDisplayConfig(Win32.QDC_ONLY_ACTIVE_PATHS, ref np, pp, ref nm, pm, 0) != 0) np = 0;
+                for (int i = 0; i < np; i++)
+                {
+                    var path = paths[i];
+                    var tn = new DISPLAYCONFIG_TARGET_DEVICE_NAME();
+                    tn.header = new DISPLAYCONFIG_DEVICE_INFO_HEADER { type = Win32.DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size = (uint)sizeof(DISPLAYCONFIG_TARGET_DEVICE_NAME), adapterId = path.targetInfo.adapterId, id = path.targetInfo.id };
+                    if (Win32.DisplayConfigGetDeviceInfo(&tn) != 0) continue;
+                    var sn = new DISPLAYCONFIG_SOURCE_DEVICE_NAME();
+                    sn.header = new DISPLAYCONFIG_DEVICE_INFO_HEADER { type = Win32.DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size = (uint)sizeof(DISPLAYCONFIG_SOURCE_DEVICE_NAME), adapterId = path.sourceInfo.adapterId, id = path.sourceInfo.id };
+                    if (Win32.DisplayConfigGetDeviceInfo(&sn) != 0) continue;
+                    string gdi = new string(sn.viewGdiDeviceName);
+                    if (!monitors.TryGetValue(gdi, out var mon)) continue;
+                    string devPath = new string(tn.monitorDevicePath), friendly = new string(tn.monitorFriendlyDeviceName).Trim();
+                    uint tech = tn.outputTechnology;
+                    bool internalPanel = tech is Win32.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL or Win32.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED
+                        or Win32.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED or Win32.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS;
+                    list.Add(new DisplayInfo
+                    {
+                        Key = devPath.Length > 0 ? devPath : $"{gdi}#{path.targetInfo.id}",
+                        Name = internalPanel ? "Built-in display" : friendly.Length > 0 ? friendly : "Display",
+                        Internal = internalPanel, GdiDevice = gdi, Monitor = mon.h, Bounds = mon.r, Primary = mon.primary,
+                        InstanceId = InstanceFromPath(devPath),
+                    });
+                }
+            }
+        }
+        catch (Exception ex) { Log.W("displays", "display configuration unreadable: " + ex.Message); list.Clear(); }
+        // without the display configuration (a remote session, an old driver), the plain monitor list still works
+        if (list.Count == 0)
+            foreach (var (gdi, m) in monitors)
+                list.Add(new DisplayInfo { Key = gdi, Name = "Display", GdiDevice = gdi, Monitor = m.h, Bounds = m.r, Primary = m.primary });
+        // two of the same monitor get numbers
+        foreach (var g in list.GroupBy(d => d.Name).Where(g => g.Count() > 1))
+        {
+            int n = 1;
+            foreach (var d in g.OrderBy(d => d.Bounds.Left)) d.Name += " " + n++;
+        }
+        lastDisplays = list;
+        return list;
+    }
+
+    /// <summary>"\\?\DISPLAY#ABC1234#4&amp;1f2e3d&amp;0&amp;UID256#{guid}" to "DISPLAY\ABC1234\4&amp;1f2e3d&amp;0&amp;UID256", WMI's name for it.</summary>
+    public static string InstanceFromPath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        string p = path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+        var parts = p.Split('#');
+        return parts.Length >= 3 ? string.Join('\\', parts.Take(3)) : null;
+    }
+
+    [ThreadStatic] static List<nint> enumeratedTs;
+    static List<nint> enumerated => enumeratedTs ??= new();
+
+    [UnmanagedCallersOnly]
+    static int EnumMonitor(nint h, nint dc, RECT* r, nint data) { enumerated.Add(h); return 1; }
+}

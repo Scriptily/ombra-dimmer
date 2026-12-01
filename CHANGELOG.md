@@ -1,0 +1,23 @@
+# Changelog
+
+Ombra follows [semantic versioning](https://semver.org/). Each release's
+section below is also its GitHub release notes.
+
+## [Unreleased]
+
+### Added
+
+- The first version. Ombra dims each display after a while without activity,
+  and further after a longer while, then brings it back as soon as you return.
+- Laptop panels and DDC/CI monitors have their brightness turned down; TVs and
+  other displays get a dark overlay. Each display can also use the overlay by
+  choice.
+- Each display wakes on its own activity: the pointer on it, or typing into a
+  window on it.
+- Displays stay awake while a full-screen app or a video plays on them.
+- Separate settings on battery, a gentle or quick fade, Dim now, and Pause for
+  30 minutes, an hour, two hours or until you resume.
+- Brightness always comes back: on lock, before sleep, on quit, at sign-out
+  and shutdown. If Ombra is ended while a display is dimmed, the next start
+  puts it back, and so does uninstalling.
+- Updates itself from GitHub releases, checking at startup and once a day.

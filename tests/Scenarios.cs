@@ -1,0 +1,544 @@
+using System.Text.Json.Nodes;
+using Ombra.App;
+using Ombra.Engine;
+using Ombra.Native;
+using Ombra.Services;
+
+namespace Ombra.Tests;
+
+public static partial class Scenarios
+{
+    // ---- harness ------------------------------------------------------------------------
+
+    sealed class Rig
+    {
+        public Dimmer Dm; public FakeSystem Sys; public FakeClock Clock; public Config Cfg;
+        public DisplayState this[string key] => Dm.Displays.First(d => d.Info.Key == key);
+        public FakeBrightness Hw(string key) => Sys.Desk.First(d => d.info.Key == key).hw;
+        public FakeOverlay Overlay(string key) => Sys.Overlays.TryGetValue(key, out var o) ? o : null;
+        public void Wait(double s) => Clock.Advance(s);
+    }
+
+    static Rig Desk(Action<FakeSystem> arrange = null, Action<Config> configure = null, bool keepJournal = false)
+    {
+        Ui.Reset();
+        var clock = new FakeClock(); Ui.Clock = clock;
+        if (!keepJournal) { Journal.File = Path.Combine(Path.GetTempPath(), $"ombra-test-{Guid.NewGuid():N}.json"); }
+        var sys = new FakeSystem();
+        if (arrange == null) sys.Add("laptop", "Built-in display", new FakeBrightness(80), true);
+        else arrange(sys);
+        var cfg = new Config();
+        configure?.Invoke(cfg);
+        cfg.Normalize();
+        var dm = new Dimmer(sys, () => cfg, (b, d) => new InlineQueue(b), a => a());
+        dm.Start();
+        clock.Advance(0.5);
+        return new Rig { Dm = dm, Sys = sys, Clock = clock, Cfg = cfg };
+    }
+
+    static void Eq<T>(T want, T got, string what) { if (!Equals(want, got)) throw new Exception($"{what}: expected {want}, got {got}"); }
+    static void True(bool b, string what) { if (!b) throw new Exception(what); }
+
+    // ---- dimming ------------------------------------------------------------------------
+
+    [Scenario("a display dims to its share of the brightness it had, after the wait, gradually")]
+    public static void DimsAfterTheWait()
+    {
+        var r = Desk();
+        r.Wait(118);
+        Eq(80, r.Hw("laptop").Level, "still full just before the wait is up");
+        Eq(0, r.Hw("laptop").Sets.Count, "nothing written before then");
+        r.Wait(5);
+        Eq(24, r.Hw("laptop").Level, "30% of 80");
+        Eq(Stage.Dim, r["laptop"].Stage, "stage");
+        var sets = r.Hw("laptop").Sets;
+        True(sets.Count >= 8, $"a fade, not a jump (only {sets.Count} steps)");
+        True(sets.Zip(sets.Skip(1)).All(p => p.Second <= p.First), "every step goes down: " + string.Join(",", sets));
+    }
+
+    [Scenario("activity brings the brightness back to exactly where it was, quickly")]
+    public static void WakesToTheSameLevel()
+    {
+        var r = Desk();
+        r.Wait(125);
+        r.Sys.MoveTo(300, 300);
+        r.Wait(0.5);
+        Eq(80, r.Hw("laptop").Level, "back to the level it had");
+        r.Wait(0.5);   // and read back to confirm, a moment later
+        Eq(Stage.Awake, r["laptop"].Stage, "awake");
+        Eq(null, r["laptop"].Shade.Normal, "nothing left to put back");
+    }
+
+    [Scenario("a panel that reports a new level a moment late isn't written twice when it comes back")]
+    public static void LaggingPanelNotRewritten()
+    {
+        var r = Desk(s => s.Add("laptop", "Built-in display", new FakeBrightness(80) { Lag = 0.05 }, true));
+        r.Wait(125);
+        r.Sys.Click();
+        r.Wait(1.5);
+        var sets = r.Hw("laptop").Sets;
+        Eq(80, r.Hw("laptop").Level, "back");
+        True(sets.Count(v => v == 80) == 1, "80 written once, not again after a stale read: " + string.Join(",", sets));
+        Eq(null, r["laptop"].Shade.Normal, "and confirmed");
+    }
+
+    [Scenario("after the longer wait it goes down further, and the deep level is darker than the first")]
+    public static void DeepStage()
+    {
+        var r = Desk();
+        r.Wait(605);
+        Eq(Stage.Deep, r["laptop"].Stage, "stage");
+        Eq(8, r.Hw("laptop").Level, "10% of 80");
+        r.Sys.Click();
+        r.Wait(0.5);
+        Eq(80, r.Hw("laptop").Level, "back from deep in one go");
+    }
+
+    [Scenario("with the deeper stage off it stays at the first level")]
+    public static void NoDeepStage()
+    {
+        var r = Desk(configure: c => c.Plugged.Deep = false);
+        r.Wait(900);
+        Eq(Stage.Dim, r["laptop"].Stage, "stage");
+        Eq(24, r.Hw("laptop").Level, "level");
+    }
+
+    [Scenario("a level is never rounded to 0 unless 0 is what was asked for")]
+    public static void NeverZeroByRounding()
+    {
+        Eq(1, Shade.Percent(3, 0.1), "3% at 10%");
+        Eq(0, Shade.Percent(3, 0), "asked for 0");
+        Eq(0, Shade.Percent(0, 0.3), "already at 0");
+        Eq(50, Shade.Percent(50, 1), "full");
+    }
+
+    // ---- which display saw the activity ---------------------------------------------------
+
+    static void TwoDisplays(FakeSystem s)
+    {
+        s.Add("laptop", "Built-in display", new FakeBrightness(80), true);
+        s.Add("monitor", "DELL U2720Q", new FakeBrightness(60) { Kind = "DDC/CI", MaxFadeSteps = 6 });
+    }
+
+    [Scenario("the pointer moving on one display keeps that one awake while the other dims")]
+    public static void PointerKeepsItsDisplayAwake()
+    {
+        var r = Desk(TwoDisplays);
+        for (int i = 0; i < 30; i++) { r.Sys.MoveTo(2000 + i * 20 % 400, 300 + i * 10 % 200); r.Wait(5); }
+        Eq(Stage.Awake, r["monitor"].Stage, "the monitor with the pointer");
+        Eq(Stage.Dim, r["laptop"].Stage, "the laptop panel nobody used");
+        Eq(24, r.Hw("laptop").Level, "laptop level");
+    }
+
+    [Scenario("typing counts for the display holding the focused window, not the one under the pointer")]
+    public static void TypingCountsWhereTheFocusIs()
+    {
+        var r = Desk(TwoDisplays);
+        r.Sys.Pointer = new POINT(500, 500);   // resting on the laptop
+        r.Sys.Fg = r["monitor"].Info.Monitor;  // typing into a window on the monitor
+        for (int i = 0; i < 30; i++) { r.Sys.Tick += 100; r.Dm.KeySeen(); r.Wait(5); }
+        Eq(Stage.Awake, r["monitor"].Stage, "the monitor being typed on");
+        Eq(Stage.Dim, r["laptop"].Stage, "the laptop under the idle pointer");
+    }
+
+    [Scenario("a resting hand's jitter doesn't count, but a slow drag adds up and does")]
+    public static void JitterIgnored()
+    {
+        var r = Desk();
+        r.Wait(60);
+        // nudges of a pixel or two, back and forth, for a long time
+        for (int i = 1; i <= 40; i++) { r.Sys.MoveTo(100 + i % 2 * 2, 100 + i % 3); r.Wait(2); }
+        Eq(Stage.Dim, r["laptop"].Stage, "jitter kept it awake");
+        // a slow, deliberate drag: a few pixels at a time, but it adds up
+        for (int i = 1; i <= 6; i++) { r.Sys.MoveTo(100 + i * 3, 100); r.Wait(0.2); }
+        Eq(Stage.Awake, r["laptop"].Stage, "a real movement woke it");
+    }
+
+    [Scenario("a click without moving counts for the display under the pointer and the focused one")]
+    public static void ClickCounts()
+    {
+        var r = Desk(TwoDisplays);
+        r.Sys.Pointer = new POINT(2200, 400);
+        r.Sys.Fg = r["laptop"].Info.Monitor;
+        r.Wait(118);
+        r.Sys.Click();
+        r.Wait(10);
+        Eq(Stage.Awake, r["laptop"].Stage, "focused display");
+        Eq(Stage.Awake, r["monitor"].Stage, "display under the pointer");
+    }
+
+    [Scenario("with 'each display on its own' off, any activity keeps every display awake")]
+    public static void AnyActivityWakesAll()
+    {
+        var r = Desk(TwoDisplays, c => c.EachDisplayOnItsOwn = false);
+        for (int i = 0; i < 30; i++) { r.Sys.MoveTo(2000 + i * 20, 300); r.Wait(5); }
+        Eq(Stage.Awake, r["laptop"].Stage, "laptop");
+        Eq(Stage.Awake, r["monitor"].Stage, "monitor");
+    }
+
+    [Scenario("a monitor over DDC/CI fades in a few big steps, not dozens of slow writes")]
+    public static void DdcFewSteps()
+    {
+        var r = Desk(TwoDisplays);
+        r.Wait(125);
+        var sets = r.Hw("monitor").Sets;
+        True(sets.Count <= 7, $"{sets.Count} writes: " + string.Join(",", sets));
+        Eq(18, r.Hw("monitor").Level, "30% of 60");
+    }
+
+    // ---- commands -----------------------------------------------------------------------
+
+    [Scenario("Dim now dims at once, and taking the hand off the mouse doesn't undo it")]
+    public static void DimNow()
+    {
+        var r = Desk();
+        r.Wait(10);
+        r.Dm.DimNow();
+        r.Sys.MoveTo(140, 130);   // the click on "Dim now" and the hand leaving the mouse
+        r.Wait(0.8);
+        r.Sys.MoveTo(170, 160);
+        r.Wait(2.5);
+        Eq(Stage.Dim, r["laptop"].Stage, "still dimmed after the grace");
+        Eq(24, r.Hw("laptop").Level, "level");
+        r.Sys.MoveTo(400, 400);
+        r.Wait(0.5);
+        Eq(80, r.Hw("laptop").Level, "real activity afterwards wakes it");
+    }
+
+    [Scenario("pausing stops dimming; a timed pause ends by itself and the wait starts over")]
+    public static void Pause()
+    {
+        var r = Desk();
+        r.Dm.Pause(30 * 60);
+        r.Wait(29 * 60);
+        Eq(Stage.Awake, r["laptop"].Stage, "awake while paused");
+        Eq(Hold.Paused, r["laptop"].Hold, "held by the pause");
+        r.Wait(61);
+        True(!r.Dm.Paused, "the pause ended");
+        r.Wait(100);
+        Eq(Stage.Awake, r["laptop"].Stage, "the wait starts over after the pause");
+        r.Wait(30);
+        Eq(Stage.Dim, r["laptop"].Stage, "then dims as usual");
+    }
+
+    [Scenario("pausing while dimmed brightens at once")]
+    public static void PauseWhileDimmed()
+    {
+        var r = Desk();
+        r.Wait(130);
+        r.Dm.Pause(double.PositiveInfinity);
+        r.Wait(1);
+        Eq(80, r.Hw("laptop").Level, "level");
+        r.Wait(3600);
+        Eq(Stage.Awake, r["laptop"].Stage, "an open-ended pause holds");
+        r.Dm.Resume();
+        r.Wait(125);
+        Eq(Stage.Dim, r["laptop"].Stage, "dims again after resuming");
+    }
+
+    [Scenario("dragging a level previews it on the displays, and letting go brings them back")]
+    public static void Preview()
+    {
+        var r = Desk(TwoDisplays);
+        r.Dm.Preview(0.5);
+        r.Wait(0.5);
+        Eq(40, r.Hw("laptop").Level, "laptop at half");
+        Eq(30, r.Hw("monitor").Level, "monitor at half");
+        r.Dm.Preview(0.25, "monitor");
+        r.Wait(0.5);
+        Eq(80, r.Hw("laptop").Level, "only the monitor previews now");
+        Eq(15, r.Hw("monitor").Level, "monitor at a quarter");
+        r.Dm.EndPreview();
+        r.Wait(0.6);
+        Eq(60, r.Hw("monitor").Level, "back");
+        Eq(Stage.Awake, r["monitor"].Stage, "and counting down afresh");
+    }
+
+    // ---- Windows' own events ------------------------------------------------------------
+
+    [Scenario("locking puts every display back; unlocking starts the wait over")]
+    public static void Lock()
+    {
+        var r = Desk();
+        r.Wait(125);
+        r.Dm.SessionLocked();
+        r.Wait(1);
+        Eq(80, r.Hw("laptop").Level, "full on the lock screen");
+        r.Wait(600);
+        Eq(80, r.Hw("laptop").Level, "stays full while locked");
+        r.Sys.Tick += 5000;   // the sign-in typing, which our reads never saw
+        r.Dm.SessionUnlocked();
+        r.Wait(100);
+        Eq(Stage.Awake, r["laptop"].Stage, "the wait starts over");
+    }
+
+    [Scenario("going to sleep puts the brightness back before the machine stops")]
+    public static void Sleep()
+    {
+        var r = Desk();
+        r.Wait(605);
+        Eq(8, r.Hw("laptop").Level, "deep");
+        r.Dm.Suspending();
+        Eq(80, r.Hw("laptop").Level, "back at once, synchronously");
+        r.Dm.Resumed();
+        r.Wait(60);
+        Eq(Stage.Awake, r["laptop"].Stage, "awake after waking");
+        Eq(80, r.Hw("laptop").Level, "level");
+    }
+
+    [Scenario("quitting puts every display back, overlays included")]
+    public static void Quit()
+    {
+        var r = Desk(s => { s.Add("laptop", "Built-in display", new FakeBrightness(70), true); s.Add("tv", "Living room TV", null); });
+        r.Wait(130);
+        Eq(21, r.Hw("laptop").Level, "dimmed");
+        True(r.Overlay("tv").Darkness > 0.6, "tv overlay dark");
+        r.Dm.Stop();
+        Eq(70, r.Hw("laptop").Level, "laptop back");
+        Eq(0.0, r.Overlay("tv").Darkness, "overlay clear");
+        True(r.Overlay("tv").Disposed, "overlay window gone");
+        Eq(0, Journal.Read().Count, "nothing left to put back");
+    }
+
+    // ---- failing open --------------------------------------------------------------------
+
+    [Scenario("a brightness that can't be read is never stepped down from a guess: the overlay dims instead")]
+    public static void UnreadableUsesOverlay()
+    {
+        var r = Desk();
+        r.Hw("laptop").ReadFails = true;
+        r.Wait(125);
+        Eq(0, r.Hw("laptop").Sets.Count, "the hardware wasn't touched");
+        True(r.Overlay("laptop")?.Darkness > 0.6, "the overlay dimmed it");
+        r.Sys.Click();
+        r.Wait(0.5);
+        Eq(0.0, r.Overlay("laptop").Darkness, "and lifts on activity");
+        r.Hw("laptop").ReadFails = false;
+        r.Wait(125);
+        Eq(24, r.Hw("laptop").Level, "the next time, the hardware works again");
+    }
+
+    [Scenario("someone else changing the brightness while dimmed is left alone, not undone")]
+    public static void DriftAdopted()
+    {
+        var r = Desk();
+        r.Wait(125);
+        r.Hw("laptop").Level = 55;   // the brightness keys (no input Windows counts), or Windows' slider
+        r.Wait(3);
+        Eq(Stage.Awake, r["laptop"].Stage, "treated as being back");
+        r.Wait(5);
+        Eq(55, r.Hw("laptop").Level, "the new level stays");
+        Eq(null, r["laptop"].Shade.Normal, "the old level is forgotten");
+        r.Wait(120);
+        Eq(17, r.Hw("laptop").Level, "the next dim starts from the new level (30% of 55)");
+    }
+
+    [Scenario("brightness left down by a run that died is put back at the next start")]
+    public static void JournalRestoresAfterCrash()
+    {
+        var r = Desk();
+        r.Wait(125);
+        Eq(80, Journal.Read()["laptop"], "the level to put back is on disk while dimmed");
+        // the process dies here: nothing restores. The panel keeps its low level.
+        var hw = r.Hw("laptop");
+        Eq(24, hw.Level, "left dimmed");
+        var r2 = Desk(s => s.Add("laptop", "Built-in display", hw, true), keepJournal: true);
+        Eq(80, hw.Level, "put back at start, before anything reads it as normal");
+        Eq(0, Journal.Read().Count, "and forgotten");
+        r2.Wait(125);
+        Eq(24, hw.Level, "dims from the true level, not the left-over one");
+    }
+
+    [Scenario("a display unplugged while dimmed is let go; one plugged in is looked at")]
+    public static void HotPlug()
+    {
+        var r = Desk(TwoDisplays);
+        r.Wait(125);
+        var mon = r.Hw("monitor");
+        r.Sys.Desk.RemoveAll(d => d.info.Key == "monitor");
+        r.Dm.Refresh();
+        r.Wait(0.5);
+        Eq(1, r.Dm.Displays.Count, "one display left");
+        Eq(60, mon.Level, "the unplugged monitor was put back on its way out");
+        r.Sys.Add("tv", "Living room TV", null);
+        r.Dm.Refresh();
+        r.Wait(0.5);
+        True(r["tv"].Probed, "the new display was looked at");
+        Eq(null, r["tv"].Shade.HardwareKind, "no brightness control: overlay");
+    }
+
+    [Scenario("a display without a brightness control dims with the overlay, in step with the levels")]
+    public static void OverlayDims()
+    {
+        var r = Desk(s => s.Add("tv", "Living room TV", null));
+        r.Wait(125);
+        var o = r.Overlay("tv");
+        True(Math.Abs(o.Darkness - 0.7) < 1e-6, $"70% dark at a 30% level, got {o.Darkness}");
+        True(o.History.Count > 30, "faded, not jumped");
+        r.Wait(500);
+        True(Math.Abs(o.Darkness - 0.9) < 1e-6, "90% dark at the deep level");
+        r.Sys.Click();
+        r.Wait(0.5);
+        Eq(0.0, o.Darkness, "clear");
+    }
+
+    // ---- holds --------------------------------------------------------------------------
+
+    [Scenario("a full-screen window keeps its own display awake, focused or not")]
+    public static void FullscreenHold()
+    {
+        var r = Desk(TwoDisplays);
+        r.Sys.Fullscreen.Add(r["monitor"].Info.Monitor);
+        r.Wait(130);
+        Eq(Stage.Awake, r["monitor"].Stage, "the full-screen one");
+        Eq(Hold.Fullscreen, r["monitor"].Hold, "hold");
+        Eq(Stage.Dim, r["laptop"].Stage, "the other one dims");
+    }
+
+    [Scenario("a playing video keeps the display it's on awake: the full-screen one, else the focused one")]
+    public static void VideoHold()
+    {
+        var r = Desk(TwoDisplays, c => c.AwakeForFullscreen = false);
+        r.Sys.Video = true;
+        r.Sys.Fullscreen.Add(r["monitor"].Info.Monitor);
+        r.Sys.Fg = r["laptop"].Info.Monitor;
+        r.Wait(130);
+        Eq(Hold.Video, r["monitor"].Hold, "the video full screen on the monitor");
+        Eq(Stage.Dim, r["laptop"].Stage, "the focused laptop still dims: the video isn't there");
+        r.Sys.Fullscreen.Clear();
+        r.Wait(1);
+        Eq(Hold.Video, r["laptop"].Hold, "windowed: the focused display");
+        r.Cfg.AwakeForVideo = false;
+        r.Wait(130);
+        Eq(Stage.Dim, r["laptop"].Stage, "the setting off: dims");
+    }
+
+    [Scenario("only the chosen displays dim when 'all displays' is off")]
+    public static void ChosenDisplays()
+    {
+        var r = Desk(TwoDisplays, c => { c.AllDisplays = false; c.Prefs("monitor").Dim = false; });
+        r.Wait(130);
+        Eq(Stage.Dim, r["laptop"].Stage, "chosen");
+        Eq(Hold.Off, r["monitor"].Hold, "not chosen");
+        Eq(0, r.Hw("monitor").Sets.Count, "never touched");
+    }
+
+    [Scenario("a display set to use the overlay leaves its brightness alone")]
+    public static void ForcedOverlay()
+    {
+        var r = Desk(configure: c => c.Prefs("laptop").Method = "overlay");
+        r.Wait(125);
+        Eq(0, r.Hw("laptop").Sets.Count, "hardware untouched");
+        True(r.Overlay("laptop").Darkness > 0.6, "overlay");
+    }
+
+    [Scenario("changing the method while dimmed puts it back the old way before the new one")]
+    public static void MethodChangeWhileDimmed()
+    {
+        var r = Desk();
+        r.Wait(125);
+        r.Cfg.Prefs("laptop").Method = "overlay";
+        r.Dm.Reconfigure();
+        r.Wait(3);
+        Eq(80, r.Hw("laptop").Level, "hardware put back");
+        True(r.Overlay("laptop").Darkness > 0.6, "and the overlay took over");
+    }
+
+    [Scenario("on battery the battery settings apply; plugging in switches back")]
+    public static void BatteryProfile()
+    {
+        var r = Desk();
+        r.Sys.Battery = true;
+        r.Wait(65);
+        Eq(Stage.Dim, r["laptop"].Stage, "a minute on battery");
+        Eq(16, r.Hw("laptop").Level, "20% of 80");
+        r.Sys.Battery = false;
+        r.Sys.Click();
+        r.Wait(65);
+        Eq(Stage.Awake, r["laptop"].Stage, "plugged in waits two minutes");
+        r.Wait(60);
+        Eq(24, r.Hw("laptop").Level, "and dims to 30%");
+    }
+
+    // ---- settings -----------------------------------------------------------------------
+
+    [Scenario("settings out of range are pulled back in: the deeper stage later and darker than the first")]
+    public static void ConfigNormalize()
+    {
+        var c = new Config();
+        c.Plugged.DimAfter = 1; c.Plugged.DeepAfter = 5; c.Plugged.DimLevel = 200; c.Plugged.DeepLevel = 95; c.Fade = "wobbly";
+        c.Displays["x"] = new DisplayPrefs { Method = "laser" };
+        c.Normalize();
+        Eq(Config.MinWait, c.Plugged.DimAfter, "shortest wait");
+        True(c.Plugged.DeepAfter >= c.Plugged.DimAfter + Config.MinGap, "deep comes after");
+        Eq(90, c.Plugged.DimLevel, "dim level");
+        True(c.Plugged.DeepLevel < c.Plugged.DimLevel, "deep is darker");
+        Eq("gentle", c.Fade, "fade");
+        Eq("auto", c.Displays["x"].Method, "method");
+    }
+
+    [Scenario("a broken settings file falls back to the defaults and is kept aside, not thrown away")]
+    public static void BrokenConfig()
+    {
+        string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json");
+        File.WriteAllText(f, "{ \"Plugged\": { \"DimAfter\": ");
+        var c = Config.Load(f);
+        Eq(120.0, c.Plugged.DimAfter, "default");
+        True(File.Exists(f + ".broken"), "kept aside");
+        c.Plugged.DimAfter = 300;
+        c.Save(f);
+        Eq(300.0, Config.Load(f).Plugged.DimAfter, "round trip");
+    }
+
+    [Scenario("settings survive a save and load, every display's own settings included")]
+    public static void ConfigRoundTrip()
+    {
+        string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json");
+        var c = new Config { AllDisplays = false, Fade = "quick", EachDisplayOnItsOwn = false };
+        c.Prefs("a").Dim = false; c.Prefs("b").Method = "overlay";
+        c.Battery.DimLevel = 15;
+        c.Save(f);
+        var d = Config.Load(f);
+        Eq(false, d.AllDisplays, "all displays");
+        Eq("quick", d.Fade, "fade");
+        Eq(false, d.Prefs("a").Dim, "a");
+        Eq("overlay", d.Prefs("b").Method, "b");
+        Eq(15, d.Battery.DimLevel, "battery level");
+        Eq(false, d.EachDisplayOnItsOwn, "each on its own");
+    }
+
+    // ---- updates ------------------------------------------------------------------------
+
+    static JsonArray Releases(params (string tag, string url, string sha, string digest)[] rs)
+    {
+        var a = new JsonArray();
+        foreach (var (tag, url, sha, digest) in rs)
+            a.Add(new JsonObject
+            {
+                ["tag_name"] = tag, ["draft"] = false, ["prerelease"] = false, ["body"] = sha == null ? "notes" : "notes\n\nsha256: " + sha,
+                ["assets"] = new JsonArray(new JsonObject { ["name"] = "OmbraSetup.exe", ["url"] = url, ["digest"] = digest }),
+            });
+        return a;
+    }
+
+    const string Asset = "https://api.github.com/repos/Scriptily/ombra-dimmer/releases/assets/";
+
+    [Scenario("the updater takes the newest release of this repository, with its checksum")]
+    public static void UpdaterPicksNewest()
+    {
+        string sha = new string('a', 64);
+        var best = Updater.Latest(Releases(("v1.0.2", Asset + "1", sha, null), ("v1.2.0", Asset + "2", sha, "sha256:" + sha), ("v1.1.9", Asset + "3", sha, null)));
+        Eq(new Version(1, 2, 0), best?.ver, "newest");
+        Eq(sha, best?.sha, "checksum");
+    }
+
+    [Scenario("the updater refuses a download from anywhere else, and a checksum GitHub disagrees with")]
+    public static void UpdaterRefusesStrangers()
+    {
+        string sha = new string('b', 64);
+        Eq(null, Updater.Latest(Releases(("v9.0.0", "https://evil.example/OmbraSetup.exe", sha, null))), "another host");
+        Eq(null, Updater.Latest(Releases(("v9.0.0", "https://api.github.com/repos/someone/else/releases/assets/1", sha, null))), "another repository");
+        var mismatch = Updater.Latest(Releases(("v9.0.0", Asset + "9", sha, "sha256:" + new string('c', 64))));
+        Eq(null, mismatch?.sha, "a checksum GitHub's digest contradicts isn't trusted");
+    }
+}
