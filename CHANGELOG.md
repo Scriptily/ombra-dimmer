@@ -5,7 +5,7 @@ overhaul, the second whenever a feature is added or removed, and the third
 grows by the number of fixes and changes in a release (three fixes after 1.4.0
 make 1.4.3). Each release's section below is also its GitHub release notes.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-01
 
 ### Added
 
@@ -29,5 +29,9 @@ make 1.4.3). Each release's section below is also its GitHub release notes.
   steps, monitors that ignore brightness commands or stop answering (they get
   the overlay), and monitors switched on after Ombra started.
 - Updates itself from GitHub releases, checking at startup and once a day.
+- A setup wizard installs, updates, repairs or removes Ombra. Before
+  installing, it shows each display it found and how it will dim it.
+- The window and the wizard draw their title bar in the same frosted glass as
+  the rest of the window, which looks the same in a normal or maximized window.
 - The log starts each run with the computer's details (Windows, model,
   processor, graphics, screens, power), so a bug report has what it needs.

@@ -110,7 +110,7 @@ def click(hwnd, zfile, zid):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--demo', action='store_true'); ap.add_argument('--tv', action='store_true'); ap.add_argument('--dry', action='store_true')
+    ap.add_argument('--live', help='a settings file to run with on the real displays (changes them)'); ap.add_argument('--demo', action='store_true'); ap.add_argument('--tv', action='store_true'); ap.add_argument('--dry', action='store_true')
     ap.add_argument('--page', default='Home'); ap.add_argument('--out')
     ap.add_argument('--click', action='append', default=[]); ap.add_argument('--steps')
     ap.add_argument('--exe', default=str(ROOT / 'bin/Debug/net10.0-windows/win-x64/Ombra.exe'))
@@ -119,11 +119,13 @@ def main():
     a = ap.parse_args()
     home = tempfile.mkdtemp(prefix='ombra-shot-')
     zf = os.path.join(home, 'zones.txt')
+    print('data folder', home)
     env = dict(os.environ, OMBRA_HOME=home, OMBRA_ZONES=zf, OMBRA_SETTINGS=a.page)
     if a.demo: env['OMBRA_DEMO'] = '1'
     if a.tv: env['OMBRA_DEMO_TV'] = '1'
     if a.dry: env['OMBRA_DRYRUN'] = '1'
-    if not (a.demo or a.dry): raise SystemExit('pass --demo or --dry: this tool never changes the real displays')
+    if a.live: import shutil; shutil.copy(a.live, os.path.join(home, 'ombra.config.json'))
+    if not (a.demo or a.dry or a.live): raise SystemExit('pass --demo or --dry (or --live with a settings file, which really dims)')
     p = subprocess.Popen([a.exe], env=env)
     try:
         hwnd = find(p.pid, 'Ombra.Settings')

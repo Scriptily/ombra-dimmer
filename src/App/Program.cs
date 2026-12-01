@@ -17,6 +17,13 @@ public static class Program
             Log.Flush();
             return 0;
         }
+        // The setup wizard: OmbraSetup.exe runs it from a temporary copy of Ombra.
+        if (args.Contains("--setup-wizard"))
+        {
+            // in the temp folder: uninstalling may remove the data folder
+            Log.Init(Path.Combine(Path.GetTempPath(), "Ombra-setup-wizard.log"));
+            return SetupWizard.Run(args);
+        }
         // Checks Ombra can dim each display (a 1% nudge and a half-second overlay), for a bug report.
         int st = Array.IndexOf(args, "--selftest");
         if (st >= 0)

@@ -42,6 +42,14 @@ public static unsafe partial class Setup
             if (a.Contains("uninstall")) return Uninstall(silent, a.Contains("wipe"));
             int wi = a.IndexOf("wait");
             if (wi >= 0 && wi + 1 < a.Count && int.TryParse(a[wi + 1], out int pid)) WaitFor(pid);
+            // Run by hand: the wizard. It installs, repairs and uninstalls through this same program
+            // (/silent /nolaunch, /uninstall /silent), so there's one install path for everything.
+            if (!silent && !a.Contains("classic"))
+            {
+                int w = Wizard();
+                if (w != 3) return w;
+                Log("the wizard couldn't open; using the plain dialogs");
+            }
             return Install(silent, a.Contains("update"), launch: !a.Contains("nolaunch"), autostart: !a.Contains("noautostart"));
         }
         catch (Exception ex)
@@ -60,6 +68,29 @@ public static unsafe partial class Setup
     static string InstalledVersion()
     {
         try { return File.Exists(Exe) ? FileVersionInfo.GetVersionInfo(Exe).ProductVersion?.Split('+')[0] : null; } catch { return null; }
+    }
+
+    /// <summary>
+    /// Unpacks Ombra to a temporary folder and runs its setup wizard from there, so the wizard is drawn by Ombra
+    /// itself. 3 means it couldn't open (the caller falls back to the plain dialogs).
+    /// </summary>
+    static int Wizard()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "OmbraSetup-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            using (var zip = typeof(Setup).Assembly.GetManifestResourceStream("payload.zip") ?? throw new InvalidOperationException("payload missing from setup"))
+                ZipFile.ExtractToDirectory(zip, tmp, true);
+            var exe = Path.Combine(tmp, "Ombra.exe");
+            using var p = Process.Start(new ProcessStartInfo(exe, $"--setup-wizard --setup \"{Environment.ProcessPath}\"") { UseShellExecute = false, WorkingDirectory = tmp });
+            if (p == null) return 3;
+            p.WaitForExit();
+            Log($"wizard finished: {p.ExitCode}");
+            return p.ExitCode;
+        }
+        catch (Exception ex) { Log("wizard failed to start: " + ex.Message); return 3; }
+        // a program that just exited stays locked a moment (and antivirus may be reading it): keep trying, quietly
+        finally { for (int i = 0; i < 30 && Directory.Exists(tmp); i++) { try { Directory.Delete(tmp, true); } catch { Thread.Sleep(500); } } if (Directory.Exists(tmp)) Log("left the temporary folder " + tmp); }
     }
 
     static int Install(bool silent, bool update, bool launch = true, bool autostart = true)

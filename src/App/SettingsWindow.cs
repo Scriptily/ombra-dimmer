@@ -47,7 +47,7 @@ public sealed unsafe partial class SettingsWindow
         if (Environment.GetEnvironmentVariable("OMBRA_ZONES") is { Length: > 0 } zones)
         {
             ux.DumpFile = zones;
-            ux.Origin = () => { var p = new POINT(0, 0); Win32.ClientToScreen(hwnd, ref p); return (p.X, p.Y, scale); };
+            ux.Origin = () => { var p = new POINT(0, 0); Win32.ClientToScreen(hwnd, ref p); return (p.X, p.Y + (int)(GlassCaption.H * scale), scale); };
         }
     }
 
@@ -110,6 +110,9 @@ public sealed unsafe partial class SettingsWindow
         Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, &round, 4);
         int* margins = stackalloc int[4] { -1, -1, -1, -1 };
         DwmExtendFrameIntoClientArea(hwnd, margins);
+        // its title bar in its own glass: Windows' own is a light, untinted acrylic that glowed over anything bright
+        caption = new GlassCaption(hwnd, () => scale, () => dirty = true, "Ombra", canMaximize: true);
+        caption.Apply();
         Win32.GetClientRect(hwnd, out var rc);
         surface = new Surface(hwnd, rc.Width, rc.Height) { Dpi = 96 * scale };
         Log.I("settings", "window opened");
@@ -128,6 +131,7 @@ public sealed unsafe partial class SettingsWindow
         if (app.Dimmer?.Previewing == true) app.Dimmer.EndPreview();
         // the GPU objects are only for this window: let them go so Ombra in the tray stays small
         canvas.Release();
+        Paint.ReleaseImages();
         Gfx.Shutdown();
         // what the window left behind is garbage now: collect it, give the memory back, and let Windows
         // trim the pages the window touched, so Ombra in the tray is as small as before it opened
@@ -199,10 +203,14 @@ public sealed unsafe partial class SettingsWindow
         return Win32.DefWindowProcW(h, m, w, l);
     }
 
+    /// <summary>The title bar, drawn in the window's own glass (GlassCaption).</summary>
+    GlassCaption caption;
+
     nint? Handle(uint m, nint w, nint l)
     {
         float X() => Win32.LoWord(l) / scale;
-        float Y() => Win32.HiWord(l) / scale;
+        float Y() => Win32.HiWord(l) / scale - GlassCaption.H;   // the page sits below the title bar
+        if (caption?.Handle(m, w, l) is nint byCaption) return byCaption;   // the title bar's own messages
         switch (m)
         {
             case Win32.WM_SIZE: if (surface != null) { surface.Resize(Win32.LoWord(l), Win32.HiWord(l)); dirty = true; } return 0;
@@ -228,7 +236,7 @@ public sealed unsafe partial class SettingsWindow
             {
                 helpOpen = null; choiceOpen = null;
                 POINT p = new(Win32.LoWord(l), Win32.HiWord(l)); Win32.ScreenToClient(hwnd, ref p);
-                if (!ux.WheelAt(p.X / scale, p.Y / scale, Win32.HiWord(w), false))
+                if (!ux.WheelAt(p.X / scale, p.Y / scale - GlassCaption.H, Win32.HiWord(w), false))
                     scrollTarget = Math.Clamp(scrollTarget - Win32.HiWord(w) / 120f * 110, 0, MaxScroll());
                 dirty = true; return 0;
             }
@@ -249,7 +257,7 @@ public sealed unsafe partial class SettingsWindow
         return null;
     }
 
-    float MaxScroll() { Win32.GetClientRect(hwnd, out var rc); return Math.Max(0, contentH - rc.Height / scale); }
+    float MaxScroll() { Win32.GetClientRect(hwnd, out var rc); return Math.Max(0, contentH - (rc.Height / scale - GlassCaption.H)); }
 
     void Changed()
     {
@@ -269,13 +277,18 @@ public sealed unsafe partial class SettingsWindow
         var c = canvas;
         ux.BeginFrame(c);
         Win32.GetClientRect(hwnd, out var rc);
-        float W = rc.Width / scale, H = rc.Height / scale;
+        float W = rc.Width / scale, H = rc.Height / scale - GlassCaption.H;
         // Windows' acrylic is the blurred desktop behind the window; a tint keeps text readable over it,
         // stronger when maximized (a whole screen of wallpaper showing through reads as a wash of color)
         // One tint whatever the window's size (it used to be much heavier maximized)
-        c.Fill(new Box(0, 0, Side, H), Col.Hex(0x202026, 0.62f));
-        c.Fill(new Box(Side, 0, W - Side, H), Col.Hex(0x18181c, 0.74f));
-        c.Fill(new Box(Side, 0, 1, H), Col.White.A(0.06f));   // the sidebar's edge, a translucent line
+        // the tint runs the window's whole height, the title bar's included: one glass from top to bottom
+        c.Fill(new Box(0, 0, Side, H + GlassCaption.H), Col.Hex(0x202026, 0.62f));
+        c.Fill(new Box(Side, 0, W - Side, H + GlassCaption.H), Col.Hex(0x18181c, 0.74f));
+        c.Fill(new Box(Side, 0, 1, H + GlassCaption.H), Col.White.A(0.06f));   // the sidebar's edge, a translucent line
+        caption.Draw(c, ux, W);
+        // the page below the title bar (pointer positions are moved up to match, in Handle)
+        var page = Matrix3x2.CreateTranslation(0, GlassCaption.H);
+        c.Transform = page;
 
         // sidebar
         c.Text("Ombra", new Box(24, 22, 190, 30), 18, Col.White, FontWeight.SemiBold);
@@ -312,7 +325,7 @@ public sealed unsafe partial class SettingsWindow
         float y = 24 - scrollY;
         // a page that just opened rises into place and fades in
         float enter = ux.AnimFrom("enter:" + section, 0, 1, SpringSpec.Content);
-        if (enter < 0.999f) { c.Push(null, enter); c.Transform = Matrix3x2.CreateTranslation(0, 10 * (1 - enter)); }
+        if (enter < 0.999f) { c.Push(null, enter); c.Transform = Matrix3x2.CreateTranslation(0, 10 * (1 - enter)) * page; }
         if (section != 0)
         {
             c.Text(Sections[section].name, new Box(area.X, y, area.W, 36), 26, Col.White, FontWeight.SemiBold);
@@ -326,7 +339,7 @@ public sealed unsafe partial class SettingsWindow
             case "Displays": DisplaysPage(L); break;
             case "General": General(L); break;
         }
-        if (enter < 0.999f) { c.Transform = Matrix3x2.Identity; c.Pop(); }
+        if (enter < 0.999f) { c.Transform = page; c.Pop(); }
         float measured = L.Y + scrollY + 32;
         if (measured > H && measured - H <= 32) measured = H;
         if (Math.Abs(measured - contentH) > 0.5f) dirty = true;
@@ -336,19 +349,6 @@ public sealed unsafe partial class SettingsWindow
         HelpPopover(W, H);
         TooltipLayer(W, H);
         ux.EndFrame();
-    }
-
-    /// <summary>Ombra's mark: a lit disc with a shadow passing over it.</summary>
-    static void Mark(Canvas c, float cx, float cy, float r, float alpha = 1)
-    {
-        using var g = c.Linear(new Vector2(cx - r, cy - r), new Vector2(cx + r, cy + r), Wallpaper(alpha));
-        c.C.FillEllipse(new Vortice.Direct2D1.Ellipse(new Vector2(cx, cy), r, r), g);
-        // the shadow only falls on the disc
-        using var disc = Gfx.D2DFactory.CreateEllipseGeometry(new Vortice.Direct2D1.Ellipse(new Vector2(cx, cy), r, r));
-        c.Push(disc);
-        c.Circle(cx + r * 0.42f, cy - r * 0.3f, r * 0.84f, Col.Hex(0x1c1c24, 0.96f * alpha));
-        c.Pop();
-        c.Ring(cx, cy, r - 0.5f, Col.White.A(0.16f * alpha), 1);
     }
 
     /// <summary>Teal to violet, stops taken in OKLCH at one lightness so the middle stays vivid instead of going grey.</summary>

@@ -43,6 +43,35 @@ public static class Paint
         c.Fill(bar, Col.White.A((0.16f + 0.34f * wake) * t), w / 2);
     }
 
+    /// <summary>Ombra's mark: a lit disc (teal to violet, stops in OKLCH) with a shadow passing over it.</summary>
+    public static void Mark(Canvas c, float cx, float cy, float r, float alpha = 1)
+    {
+        using var g = c.Linear(new Vector2(cx - r, cy + r), new Vector2(cx + r, cy - r),
+            (0f, Col.Hex(0x009faa, alpha)), (0.4f, Col.Hex(0x008fd6, alpha)), (0.7f, Col.Hex(0x4d84df, alpha)), (1f, Col.Hex(0x956ed2, alpha)));
+        c.C.FillEllipse(new Vortice.Direct2D1.Ellipse(new Vector2(cx, cy), r, r), g);
+        // the shadow only falls on the disc
+        using var disc = Gfx.D2DFactory.CreateEllipseGeometry(new Vortice.Direct2D1.Ellipse(new Vector2(cx, cy), r, r));
+        c.Push(disc);
+        c.Circle(cx + r * 0.42f, cy - r * 0.3f, r * 0.84f, Col.Hex(0x1c1c24, 0.96f * alpha));
+        c.Pop();
+        c.Ring(cx, cy, r - 0.5f, Col.White.A(0.16f * alpha), 1);
+    }
+
+    static readonly Dictionary<string, (Vortice.Direct2D1.ID2D1Bitmap1 bmp, int gen)> images = new();
+
+    /// <summary>A bitmap for encoded image bytes, kept for as long as the GPU device lives.</summary>
+    public static Vortice.Direct2D1.ID2D1Bitmap1 Image(Canvas c, string key, byte[] data)
+    {
+        if (images.TryGetValue(key, out var e) && e.gen == Gfx.Generation && e.bmp != null) return e.bmp;
+        e.bmp?.Dispose();
+        var b = Canvas.Decode(c.C, data);
+        images[key] = (b, Gfx.Generation);
+        return b;
+    }
+
+    /// <summary>Lets go of the bitmaps (the window closed, and the GPU device with it).</summary>
+    public static void ReleaseImages() { foreach (var (b, _) in images.Values) b?.Dispose(); images.Clear(); }
+
     /// <summary>A block standing in for content on its way, with a soft shine sweeping across.</summary>
     public static void Skeleton(Canvas c, Box b, float radius, double now, float alpha = 1)
     {

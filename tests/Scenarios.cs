@@ -741,6 +741,31 @@ public static partial class Scenarios
         Eq(7260.0, p.DeepAfter, "past the last step: a minute later");
     }
 
+    // ---- the setup wizard ---------------------------------------------------------------
+
+    [Scenario("the wizard offers an update only to something newer, and never repairs backwards")]
+    public static void WizardChoices()
+    {
+        var v100 = new Version(1, 0, 0); var v101 = new Version(1, 0, 1); var v110 = new Version(1, 1, 0);
+        var a = SetupWizard.Choices(v100, v101, null);
+        True(a.update && a.updateTo == v101 && a.repair, "this setup is newer: update to it, or repair with it");
+        var b = SetupWizard.Choices(v101, v100, null);
+        True(!b.update && !b.repair, "this setup is older: neither");
+        var c = SetupWizard.Choices(v100, v100, v110);
+        True(c.update && c.updateTo == v110 && c.repair, "GitHub has newer: update to that; repair with this one");
+        var d = SetupWizard.Choices(null, v100, v110);
+        True(!d.update && !d.repair, "nothing installed: nothing to update or repair");
+    }
+
+    [Scenario("the wizard's pages slide forward from the right and back from the left")]
+    public static void WizardSlides()
+    {
+        int[] order = { 0, 4, 1, 2, 3 };
+        Eq(1, SetupWizard.SlideDir(order, 0, 4), "Welcome to Maintain: forward");
+        Eq(-1, SetupWizard.SlideDir(order, 1, 4), "Options back to Maintain: back");
+        Eq(0, SetupWizard.SlideDir(order, -1, 0), "the first page just appears");
+    }
+
     // ---- updates ------------------------------------------------------------------------
 
     static JsonArray Releases(params (string tag, string url, string sha, string digest)[] rs)

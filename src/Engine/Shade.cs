@@ -59,6 +59,7 @@ public sealed class Shade : IDisposable
     int lastSet = -1;
     double fadeFrom = 1, fadeStart, fadeDur;
     long animTimer, driftTimer, confirmTimer, raiseTimer;
+    int fadeSteps;
     /// <summary>
     /// How often a dark overlay is put back on top. A click on the taskbar, or a notification, brings that
     /// window above every other always-on-top one, the overlay included, and it shone bright on a dimmed display.
@@ -177,7 +178,7 @@ public sealed class Shade : IDisposable
     void StartFade(double to, double seconds)
     {
         Target = to;
-        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds); settled = -1;
+        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds); settled = -1; fadeSteps = 0;
         Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
         if (animTimer == 0) Animate(); else { Ui.Cancel(ref animTimer); Animate(); }
     }
@@ -196,8 +197,13 @@ public sealed class Shade : IDisposable
         Level = fadeFrom + (Target - fadeFrom) * e;
         if (t >= 1) Level = Target;
         Apply(t >= 1);
+        fadeSteps++;
         if (t < 1) animTimer = Ui.After(StepInterval, Animate);
-        else Arrived();
+        else
+        {
+            Log.D("shade", $"{Info.Name}: faded to {Target * 100:0}% in {Ui.Clock.Now - fadeStart:0.00} s, {fadeSteps} steps, {(viaHardware ? "brightness" : "overlay")}");
+            Arrived();
+        }
         Changed?.Invoke(this);
     }
 

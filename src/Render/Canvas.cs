@@ -624,7 +624,9 @@ public sealed class Canvas
         var main = C;
         var savedPushed = new Stack<(ID2D1Layer, bool)>(pushed.Reverse()); pushed.Clear();
         rec.Target = reuse; rec.Dpi = dpi; rec.UnitMode = main.UnitMode;
-        rec.BeginDraw(); rec.Clear(new Color4(0, 0, 0, 0)); rec.Transform = Matrix3x2.Identity;
+        // it records where things land on the page: drawn under a transform (the page sits below the title bar),
+        // its content keeps that, so a recording played back at the origin lines up with the page
+        rec.BeginDraw(); rec.Clear(new Color4(0, 0, 0, 0)); rec.Transform = main.Transform;
         C = rec;
         try { draw(); }
         finally
