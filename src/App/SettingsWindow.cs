@@ -397,6 +397,14 @@ public sealed unsafe partial class SettingsWindow
         if (canvas.Measure(text, size, weight).w <= b.W + 0.5f) canvas.Text(text, b, size, color, weight, align);
         else canvas.Marquee(text, b, size, color, weight, Ui.Clock.Now);
     }
+    /// <summary>How tall <see cref="LabeledRow"/> makes a row with this subtitle (to draw its card first).</summary>
+    float RowHeight(Layout L, string sub, float reserve, float minH, char icon = '\0')
+    {
+        float textW = L.W - 20 - (icon == '\0' ? 0 : 34) - reserve - 16;
+        float subH = sub == null ? 0 : Math.Min(2 * SubLineH, canvas.Measure(sub, 11.5f, FontWeight.Normal, textW, true).h);
+        return Math.Max(minH, TitleH + (sub == null ? 0 : 2 + subH) + 26);
+    }
+
     Box LabeledRow(Layout L, string id, string title, string sub, float reserve, float minH, string help = null, char icon = '\0')
     {
         float ix = icon == '\0' ? 0 : 34;
@@ -874,11 +882,12 @@ public sealed unsafe partial class SettingsWindow
             const float SwW = 62;
             bool on = prefs.Dim;
             // the card itself stays as it is; what's on it dims while the display is off, all but its switch
-            var row = L.Row(Math.Max(64, 0));
+            float reserve = SwW + MethodW + 10 + PrevW + 8;
+            var row = L.Row(RowHeight(L, how, reserve, 64, icon));
             L.Y -= row.H + 3;
             using (When("dm" + i, on))
             {
-                var inner = LabeledRow(new Layout(this, new NoCard(canvas), L.X, L.Y, L.W), "d" + i, d.Info.Name, how, SwW + MethodW + 10 + PrevW + 8, 64, null, icon);
+                var inner = LabeledRow(new Layout(this, new NoCard(canvas), L.X, L.Y, L.W), "d" + i, d.Info.Name, how, reserve, 64, null, icon);
                 float right = inner.Right - 20 - SwW;
                 if (!d.Probed) Paint.Spinner(canvas, right - 16, row.CY, 14, Col.White.A(0.6f), Ui.Clock.Now);
                 else

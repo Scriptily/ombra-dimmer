@@ -137,6 +137,7 @@ public sealed unsafe partial class OverlayWindow : IOverlay
 {
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetLayeredWindowAttributes(nint h, uint key, byte alpha, uint flags);
     [LibraryImport("gdi32.dll")] private static partial nint GetStockObject(int i);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetPropW(nint h, char* name, nint data);
     static bool registered;
     nint hwnd;
     RECT bounds;
@@ -173,6 +174,10 @@ public sealed unsafe partial class OverlayWindow : IOverlay
         hwnd = Win32.CreateWindowExW(Win32.WS_EX_LAYERED | Win32.WS_EX_TRANSPARENT | Win32.WS_EX_TOPMOST | Win32.WS_EX_TOOLWINDOW | NOACTIVATE,
             "Ombra.Overlay", "Ombra", Win32.WS_POPUP, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0, 0, inst, 0);
         SetLayeredWindowAttributes(hwnd, 0, 0, 2 /*LWA_ALPHA*/);
+        // A topmost window that covers a whole display looks to the taskbar like a full-screen app starting:
+        // on the TV it cleared its app buttons for as long as a preview showed. This property is how a window
+        // tells the shell it isn't one.
+        fixed (char* p = "NonRudeHWND") SetPropW(hwnd, p, 1);
     }
 
     public void SetDarkness(double darkness)
