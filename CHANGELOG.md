@@ -9,6 +9,8 @@ GitHub release notes.
 
 ## [Unreleased]
 
+## [1.1] - 2026-12-12
+
 ### Changed
 
 - A new icon: a crescent moon in amber, orange and rose on a dark tile, with a
