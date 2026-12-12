@@ -19,7 +19,8 @@ namespace OmbraSetup;
 /// </summary>
 public static unsafe partial class Setup
 {
-    static readonly string Version = typeof(Setup).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "?";
+    // "1.1", or "1.1.3" once a release has fixes after 1.1 (as Updater.Short writes it)
+    static readonly string Version = typeof(Setup).Assembly.GetName().Version is { } v ? (v.Build > 0 ? $"{v.Major}.{v.Minor}.{v.Build}" : $"{v.Major}.{v.Minor}") : "?";
     static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static readonly string Dir = Path.Combine(Local, "Programs", "Ombra");
     static readonly string Data = Path.Combine(Local, "Ombra");

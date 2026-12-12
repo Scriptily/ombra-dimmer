@@ -211,6 +211,7 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")] public static partial nint WindowFromPoint(POINT p);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint h);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForSystem();
+    [LibraryImport("user32.dll")] public static partial int GetSystemMetricsForDpi(int idx, uint dpi);
     [LibraryImport("shcore.dll")] public static partial int GetDpiForMonitor(nint mon, int type, out uint dpiX, out uint dpiY);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetProcessDpiAwarenessContext(nint ctx);
     [LibraryImport("user32.dll")] public static partial nint SetThreadDpiAwarenessContext(nint ctx);

@@ -791,6 +791,24 @@ public static partial class Scenarios
         Eq(sha, best?.sha, "checksum");
     }
 
+    [Scenario("versions are X.Y, with .Z only for fixes after X.Y: shown that way, and v1.0 is the same version as a build of 1.0")]
+    public static void UpdaterTwoPartVersions()
+    {
+        Eq("1.0", Updater.Short(new Version(1, 0, 0, 0)), "a build of 1.0 reads 1.0");
+        Eq("1.0", Updater.Short(new Version(1, 0)), "and so does the tag");
+        Eq("1.0.2", Updater.Short(new Version(1, 0, 2, 0)), "fixes after it show their count");
+        string sha = new string('a', 64);
+        Version Best(params string[] tags) => Updater.Latest(Releases(tags.Select(t => (t, Asset + t, sha, (string)null)).ToArray())).Value.ver;
+        Eq(new Version(1, 0, 2), Best("v1.0", "v1.0.2"), "1.0.2 after 1.0");
+        Eq(new Version(1, 1, 0), Best("v1.1", "v1.0.9"), "1.1 after 1.0.9");
+        Eq(new Version(1, 10, 0), Best("v1.9.4", "v1.10"), "1.10 after 1.9.4 (numbers, not text)");
+        // what the updater weighs: the newest release against the running build, both read as three numbers
+        True(Updater.Three(new Version(1, 0)) <= Updater.Three(new Version(1, 0, 0, 0)), "running 1.0, release v1.0: up to date");
+        True(Updater.Three(new Version(1, 0, 2)) > Updater.Three(new Version(1, 0, 0, 0)), "running 1.0, release v1.0.2: an update");
+        True(Updater.Three(new Version(1, 0)) <= Updater.Three(new Version(1, 0, 0)), "running the old 1.0.0, the release renamed to v1.0: up to date");
+        True(Best("v1.0") <= Updater.Three(new Version(1, 0, 0, 0)), "the release as the updater reads it, against this build: not an update");
+    }
+
     [Scenario("the updater refuses a download from anywhere else, and a checksum GitHub disagrees with")]
     public static void UpdaterRefusesStrangers()
     {

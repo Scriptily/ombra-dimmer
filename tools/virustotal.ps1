@@ -12,7 +12,7 @@
   that already exists and update its notes:
 
 .EXAMPLE
-  .\tools\virustotal.ps1 -Rescan 1.0.0
+  .\tools\virustotal.ps1 -Rescan 1.0
 #>
 # Not "-Version": build.ps1 dot-sources this file, and a parameter named
 # Version would overwrite its $version (PowerShell names ignore case).
@@ -71,7 +71,7 @@ function Invoke-VirusTotal([string]$File) {
             $a = Get-VtJson $client "https://www.virustotal.com/api/v3/analyses/$analysis"
             Write-Host "   analysis $($a.data.attributes.status)"
         } while ($a.data.attributes.status -ne 'completed' -and ((Get-Date) - $t0).TotalMinutes -lt 15)
-        if ($a.data.attributes.status -ne 'completed') { throw "VirusTotal didn't finish the analysis in 15 minutes; run tools\virustotal.ps1 -Rescan <x.y.z> later" }
+        if ($a.data.attributes.status -ne 'completed') { throw "VirusTotal didn't finish the analysis in 15 minutes; run tools\virustotal.ps1 -Rescan <version> later" }
         # The file's report can lag the finished analysis by a minute or two.
         $t0 = Get-Date
         do {
@@ -79,7 +79,7 @@ function Invoke-VirusTotal([string]$File) {
             $known = Get-VtJson $client "https://www.virustotal.com/api/v3/files/$sha"
         } while (-not $known.data.attributes.last_analysis_results -and ((Get-Date) - $t0).TotalMinutes -lt 5)
     }
-    if (-not $known.data.attributes.last_analysis_results) { throw "VirusTotal has no report for $sha yet; run tools\virustotal.ps1 -Rescan <x.y.z> later" }
+    if (-not $known.data.attributes.last_analysis_results) { throw "VirusTotal has no report for $sha yet; run tools\virustotal.ps1 -Rescan <version> later" }
     $attr = $known.data.attributes
     $s = $attr.last_analysis_stats
     $flagged = @($attr.last_analysis_results.PSObject.Properties | Where-Object { $_.Value.category -in 'malicious', 'suspicious' } |

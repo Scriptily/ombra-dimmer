@@ -31,8 +31,8 @@ public sealed unsafe partial class App
     public Dimmer Dimmer { get; private set; }
     public Updater Updater { get; private set; }
     /// <summary>Windows, or a stand-in for trying the window safely (OMBRA_DRYRUN) and for screenshots (OMBRA_DEMO).</summary>
-    public ISystem Sys { get; } = Environment.GetEnvironmentVariable("OMBRA_DEMO") == "1" ? new DemoSystem()
-        : Environment.GetEnvironmentVariable("OMBRA_DRYRUN") == "1" ? new DryRunSystem() : new RealSystem();
+    public ISystem Sys { get; }
+    readonly string configPath = Paths.Config;
     bool Pretend => Sys is not RealSystem;
     Tray tray;
     SettingsWindow settings;
@@ -59,7 +59,19 @@ public sealed unsafe partial class App
         if (RegisterDeviceNotification(hwnd, &f, 0 /*DEVICE_NOTIFY_WINDOW_HANDLE*/) == 0) Log.W("app", "monitor plug notifications unavailable; displays are noticed when Windows rearranges them");
     }
 
-    public App(string[] a) { args = a; current = this; }
+    public App(string[] a)
+    {
+        args = a; current = this;
+        Sys = Environment.GetEnvironmentVariable("OMBRA_DEMO") == "1" ? new DemoSystem()
+            : Environment.GetEnvironmentVariable("OMBRA_DRYRUN") == "1" ? new DryRunSystem() : new RealSystem();
+    }
+
+    /// <summary>For the tests: an app around simulated displays, with no window, no tray and its settings saved aside.</summary>
+    internal App(Config cfg, ISystem sys, Dimmer dimmer, Updater updater, string configFile)
+    {
+        args = Array.Empty<string>();
+        Cfg = cfg; Sys = sys; Dimmer = dimmer; Updater = updater; configPath = configFile;
+    }
 
     [LibraryImport("uxtheme.dll", EntryPoint = "#135")] private static partial int SetPreferredAppMode(int mode);
     [LibraryImport("uxtheme.dll", EntryPoint = "#136")] private static partial void FlushMenuThemes();
@@ -67,7 +79,7 @@ public sealed unsafe partial class App
     public int Run()
     {
         Log.I("app", $"Ombra {Updater.Short(typeof(App).Assembly.GetName().Version)} starting ({string.Join(' ', args)}), data in {Paths.Home}");
-        Cfg = Config.Load(Paths.Config);
+        Cfg = Config.Load(configPath);
         // what this computer is, at the top of the log, for a bug report (off the UI thread: it reads DXGI and the registry)
         ThreadPool.QueueUserWorkItem(_ => { try { Log.I("app", "\n" + SystemInfo.Describe()); } catch (Exception ex) { Log.W("app", "couldn't describe the computer: " + ex.Message); } });
         // the tray menu follows Windows' dark mode
@@ -169,9 +181,14 @@ public sealed unsafe partial class App
                 // a display plugged in or out, or a mode change: look at once, and again once the desktop has
                 // settled (Windows can take a second or two to extend onto a new screen)
                 Ui.Cancel(ref displayTimer); Ui.Cancel(ref displayTimer2);
-                displayTimer = Ui.After(0.2, () => Dimmer.Refresh());
-                displayTimer2 = Ui.After(2.5, () => Dimmer.Refresh());
+                displayTimer = Ui.After(0.2, () => { Dimmer.Refresh(); tray.Rescale(); });
+                displayTimer2 = Ui.After(2.5, () => { Dimmer.Refresh(); tray.Rescale(); });
                 return m == Win32.WM_DEVICECHANGE ? 1 : null;
+            case Win32.WM_DPICHANGED:
+            case Win32.WM_SETTINGCHANGE:
+                // the primary screen's scale changed: the tray wants its icon at another size
+                Ui.After(0.3, () => tray.Rescale());
+                return null;
             case Win32.WM_QUERYENDSESSION: return 1;
             case Win32.WM_ENDSESSION:
                 if (w != 0) { Log.I("app", "Windows is signing out or shutting down"); Shutdown(); }
@@ -197,8 +214,8 @@ public sealed unsafe partial class App
         Dimmer.Reconfigure();
         if (autostart) SyncAutostart();
         Ui.Cancel(ref saveTimer);
-        saveTimer = Ui.After(0.6, () => Cfg.Save(Paths.Config));
-        tray.Update();
+        saveTimer = Ui.After(0.6, () => Cfg.Save(configPath));
+        tray?.Update();
     }
 
     void SyncAutostart()
@@ -226,8 +243,8 @@ public sealed unsafe partial class App
         quitting = true;
         Ui.Cancel(ref saveTimer);
         try { Dimmer.Stop(); } catch (Exception ex) { Log.E("app", "restoring the displays", ex); }
-        Cfg.Save(Paths.Config);
-        tray.Remove();
+        Cfg.Save(configPath);
+        tray?.Remove();
         settings?.Close();
         Log.Flush();
     }

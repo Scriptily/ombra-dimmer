@@ -9,7 +9,7 @@ namespace Ombra.Services;
 /// <summary>
 /// Automatic updates from the GitHub repository's Releases.
 ///
-/// A release tagged <c>vX.Y.Z</c> carries
+/// A release tagged <c>vX.Y</c> (or <c>vX.Y.Z</c> for one with fixes after X.Y) carries
 /// <c>OmbraSetup.exe</c> and a <c>sha256:</c> line in its notes. The
 /// app checks when it starts and once a day after; a newer version is
 /// downloaded, its SHA-256 checked against the notes, and the setup run
@@ -76,7 +76,7 @@ public sealed class Updater
         try
         {
             foreach (var f in Directory.EnumerateFiles(Path.GetTempPath(), "OmbraSetup-*.exe"))
-                if (Version.TryParse(Path.GetFileNameWithoutExtension(f)["OmbraSetup-".Length..], out var v) && v <= Current) File.Delete(f);
+                if (Version.TryParse(Path.GetFileNameWithoutExtension(f)["OmbraSetup-".Length..], out var v) && Three(v) <= Three(Current)) File.Delete(f);
         }
         catch (Exception ex) { Log.D("update", "cleaning old setups: " + ex.Message); }
     }
@@ -113,7 +113,7 @@ public sealed class Updater
             if (best == null) { Set($"Up to date (v{Short(Current)})"); return; }
             var (ver, assetUrl, sha) = best.Value;
             Available = ver;
-            if (ver <= Current) { Set($"Up to date (v{Short(Current)})"); return; }
+            if (ver <= Three(Current)) { Set($"Up to date (v{Short(Current)})"); return; }
             Log.I("update", $"v{Short(ver)} is available (running v{Short(Current)})");
             Incoming = ver; Phase = "downloading"; Progress = 0;
             Ui.Post(() => Found?.Invoke(ver));
@@ -177,7 +177,8 @@ public sealed class Updater
         {
             if (r?["draft"]?.GetValue<bool>() == true || r?["prerelease"]?.GetValue<bool>() == true) continue;
             string tag = r?["tag_name"]?.ToString() ?? "";
-            if (!tag.StartsWith(Tag, StringComparison.OrdinalIgnoreCase) || !Version.TryParse(tag[Tag.Length..], out var v)) continue;
+            if (!tag.StartsWith(Tag, StringComparison.OrdinalIgnoreCase) || !Version.TryParse(tag[Tag.Length..], out var tv)) continue;
+            var v = Three(tv);
             var asset = (r["assets"] as JsonArray)?.FirstOrDefault(a => string.Equals(a?["name"]?.ToString(), Asset, StringComparison.OrdinalIgnoreCase));
             if (asset == null) continue;
             string url = asset["url"]?.ToString() ?? "";
@@ -193,7 +194,17 @@ public sealed class Updater
         return best;
     }
 
-    public static string Short(Version v) => v.Build >= 0 ? $"{v.Major}.{v.Minor}.{v.Build}" : $"{v.Major}.{v.Minor}";
+    /// <summary>
+    /// A version as people read it: "1.1" for a release of new features, "1.1.3" for one with fixes after it. The
+    /// patch shows only once there is one (the build's own version is always four numbers, 1.1.0.0).
+    /// </summary>
+    public static string Short(Version v) => v.Build > 0 ? $"{v.Major}.{v.Minor}.{v.Build}" : $"{v.Major}.{v.Minor}";
+
+    /// <summary>
+    /// Major, minor and patch, a missing patch counted as 0: tag "v1.0" and this build's 1.0.0.0 are the same
+    /// version (otherwise 1.0 sorts below 1.0.0.0, and the comparison only works by accident).
+    /// </summary>
+    public static Version Three(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
 
     static bool IsDevelopmentBuild()
     {

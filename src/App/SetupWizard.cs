@@ -99,6 +99,8 @@ public sealed unsafe partial class SetupWizard
         catch (Exception ex) { Log.Crash("wizard", ex); return 3; }
     }
 
+    bool escDown;
+
     bool Create()
     {
         nint inst = Win32.GetModuleHandleW(null);
@@ -106,7 +108,10 @@ public sealed unsafe partial class SetupWizard
         fixed (char* name = "Ombra.Setup")
         {
             var wc = new WNDCLASSEXW { cbSize = (uint)sizeof(WNDCLASSEXW), lpfnWndProc = &Proc, hInstance = inst, lpszClassName = name, hCursor = Win32.LoadCursorW(0, Win32.IDC_ARROW) };
-            wc.hIcon = Win32.LoadImageW(0, ico, 1, 32, 32, 0x10); wc.hIconSm = Win32.LoadImageW(0, ico, 1, 16, 16, 0x10);
+            // at the screen's scale, so the taskbar and Alt+Tab get the .ico's own picture for their size, not a stretched one
+            uint sdpi = Win32.GetDpiForSystem();
+            int big = Win32.GetSystemMetricsForDpi(11 /*SM_CXICON*/, sdpi), small = Win32.GetSystemMetricsForDpi(49 /*SM_CXSMICON*/, sdpi);
+            wc.hIcon = Win32.LoadImageW(0, ico, 1, big, big, 0x10); wc.hIconSm = Win32.LoadImageW(0, ico, 1, small, small, 0x10);
             Win32.RegisterClassExW(&wc);
         }
         // on the screen with the pointer, at its scale
@@ -266,7 +271,12 @@ public sealed unsafe partial class SetupWizard
             case Win32.WM_MOUSELEAVE: ux.Leave(); dirty = true; return 0;
             case Win32.WM_LBUTTONDOWN: Win32.SetCapture(hwnd); ux.Down(X(), Y()); dirty = true; return 0;
             case Win32.WM_LBUTTONUP: Win32.ReleaseCapture(); ux.Up(X(), Y()); dirty = true; return 0;
-            case Win32.WM_KEYDOWN when w == 0x1B && !installing: Win32.PostMessageW(hwnd, Win32.WM_CLOSE, 0, 0); return 0;
+            // Esc closes the setup when it's let go, not pressed: closed on the press, the release went to the
+            // window behind
+            case Win32.WM_KEYDOWN when w == 0x1B: escDown = !installing; return 0;
+            case Win32.WM_KEYUP when w == 0x1B:
+                if (escDown && !installing) Win32.PostMessageW(hwnd, Win32.WM_CLOSE, 0, 0);
+                escDown = false; return 0;
             case Win32.WM_CLOSE:
                 if (installing) return 0;            // never half-way: the install finishes first
                 Close(); return 0;
@@ -307,8 +317,8 @@ public sealed unsafe partial class SetupWizard
         c.Fill(new Box(0, 0, W, H + GlassCaption.H), Col.Hex(0x18181c, 0.80f));
         caption.Draw(c, ux, W);
         c.Transform = Matrix3x2.CreateTranslation(0, GlassCaption.H) * c.Transform;
-        // Ombra's mark at the top: what is being installed
-        Paint.Mark(c, W / 2, 34, 15);
+        // Ombra's icon at the top: what is being installed
+        GlassCaption.DrawIcon(c, new Box(W / 2 - 16, 18, 32, 32), scale);
         // where we are
         var order = Order; int at = Math.Max(0, Array.IndexOf(order, page));
         float dx = W / 2 - (order.Length - 1) * 9;

@@ -27,7 +27,6 @@ public sealed unsafe partial class GlassCaption
     public bool CanMaximize;
     int hover, pressed;   // the button under the pointer, and the one pressed (hit-test codes)
     bool active = true;
-    static byte[] icon;
 
     public GlassCaption(nint hwnd, Func<float> scale, Action redraw, string title, bool canMaximize)
     {
@@ -115,15 +114,45 @@ public sealed unsafe partial class GlassCaption
         else if (code == HTCLOSE) Win32.PostMessageW(hwnd, Win32.WM_CLOSE, 0, 0);
     }
 
+    /// <summary>The .ico's own picture for <paramref name="px"/> pixels (the smallest at least that big), as the PNG
+    /// it's stored as. Decoding the whole file gives its first picture, the 256 px one, and shrunk to 16 that one
+    /// is mostly glow with a sliver of crescent; the small sizes are drawn without the glow to stay clear.
+    /// Anything that isn't a PNG-holding .ico comes back as it was.</summary>
+    internal static byte[] IcoFrame(byte[] ico, int px)
+    {
+        if (ico.Length < 6 || BitConverter.ToUInt16(ico, 2) != 1) return ico;
+        int n = BitConverter.ToUInt16(ico, 4), best = -1, bestW = 0;
+        for (int i = 0; i < n && 6 + 16 * i + 16 <= ico.Length; i++)
+        {
+            int w = ico[6 + 16 * i]; if (w == 0) w = 256;
+            bool fits = w >= px, bestFits = bestW >= px;
+            if (best < 0 || (fits && (!bestFits || w < bestW)) || (!fits && !bestFits && w > bestW)) { best = i; bestW = w; }
+        }
+        if (best < 0) return ico;
+        int size = BitConverter.ToInt32(ico, 6 + 16 * best + 8), off = BitConverter.ToInt32(ico, 6 + 16 * best + 12);
+        if (off < 0 || size < 8 || off + size > ico.Length || ico[off] != 0x89 || ico[off + 1] != (byte)'P') return ico;
+        return ico.AsSpan(off, size).ToArray();
+    }
+
+    static byte[] appIcon;
+
+    /// <summary>Ombra's icon in <paramref name="b"/>, from the .ico's picture for its size at the window's scale.</summary>
+    internal static void DrawIcon(Canvas c, Box b, float scale, float alpha = 1)
+    {
+        string ico = Path.Combine(AppContext.BaseDirectory, "assets", "ombra.ico");
+        appIcon ??= File.Exists(ico) ? File.ReadAllBytes(ico) : Array.Empty<byte>();
+        if (appIcon.Length == 0) return;
+        int px = Math.Max(16, (int)MathF.Round(b.W * scale));
+        var img = Paint.Image(c, "icon:" + px, IcoFrame(appIcon, px));
+        if (img != null) c.Image(img, b, alpha, 3);
+    }
+
     /// <summary>The title bar across the top of a window <paramref name="w"/> wide: the icon and title, then its buttons.</summary>
     public void Draw(Canvas c, Ux ux, float w)
     {
         var fg = Col.White.A(active ? 0.92f : 0.45f);
-        string ico = Path.Combine(AppContext.BaseDirectory, "assets", "ombra.ico");
-        icon ??= File.Exists(ico) ? File.ReadAllBytes(ico) : Array.Empty<byte>();
-        var img = icon.Length > 0 ? Paint.Image(c, "caption:icon", icon) : null;
-        if (img != null) c.Image(img, new Box(12, (H - 16) / 2, 16, 16), active ? 1 : 0.6f, 3);
-        c.Text(Title, new Box(img != null ? 36 : 14, 0, Math.Max(0, w - Buttons * ButtonW - 50), H), 12, fg, FontWeight.Normal);
+        DrawIcon(c, new Box(12, (H - 16) / 2, 16, 16), scale(), active ? 1 : 0.6f);
+        c.Text(Title, new Box(36, 0, Math.Max(0, w - Buttons * ButtonW - 50), H), 12, fg, FontWeight.Normal);
         var buttons = CanMaximize
             ? new (int code, char glyph)[] { (HTMINBUTTON, ''), (HTMAXBUTTON, Win32.IsZoomed(hwnd) ? '' : ''), (HTCLOSE, '') }
             : new (int code, char glyph)[] { (HTMINBUTTON, ''), (HTCLOSE, '') };

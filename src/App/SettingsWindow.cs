@@ -241,14 +241,12 @@ public sealed unsafe partial class SettingsWindow
                 dirty = true; return 0;
             }
             case Win32.WM_KEYDOWN:
-                if (w == 0x1B)
-                {
-                    if (helpOpen != null) helpOpen = null;
-                    else if (choiceOpen != null) choiceOpen = null;
-                    else Close();
-                    dirty = true; return 0;
-                }
-                return null;
+                if (w != 0x1B) return null;
+                Escape(true); dirty = true; return 0;
+            case Win32.WM_KEYUP:
+                if (w != 0x1B) return null;
+                if (Escape(false) == "window") Close();
+                return 0;
             case Win32.WM_GETMINMAXINFO:
                 ((POINT*)l)[3] = new POINT((int)(760 * scale), (int)(540 * scale));
                 return 0;
@@ -258,6 +256,27 @@ public sealed unsafe partial class SettingsWindow
     }
 
     float MaxScroll() { Win32.GetClientRect(hwnd, out var rc); return Math.Max(0, contentH - (rc.Height / scale - GlassCaption.H)); }
+
+    bool escToClose;
+
+    /// <summary>
+    /// Esc pressed (<paramref name="down"/>) or let go: what it closes. A popover or a list closes on the press; the
+    /// window only when the key is let go, after a press it saw. Closed on the press, the release went to the
+    /// window behind (a game, a full-screen video), which could act on it.
+    /// </summary>
+    internal string Escape(bool down)
+    {
+        if (!down)
+        {
+            bool close = escToClose; escToClose = false;
+            return close ? "window" : null;
+        }
+        escToClose = false;
+        if (helpOpen != null) { helpOpen = null; return "help"; }
+        if (choiceOpen != null) { choiceOpen = null; return "choice"; }
+        escToClose = true;
+        return "wait";
+    }
 
     void Changed()
     {
@@ -274,10 +293,24 @@ public sealed unsafe partial class SettingsWindow
 
     void Render()
     {
+        Win32.GetClientRect(hwnd, out var rc);
+        Draw(rc.Width / scale, rc.Height / scale);
+    }
+
+    // ---- for the tests: the window's pages drawn offscreen, with no window -------------------
+
+    internal void OpenForTest() { work = app.Cfg.Clone(); opened = Ui.Clock.Now; }
+    internal void DrawForTest(Vortice.Direct2D1.ID2D1DeviceContext ctx, float w, float h) { canvas.Begin(ctx); Draw(w, h); }
+    internal Ux UxForTest => ux;
+    internal void ScrollForTest(float y) => scrollTarget = Math.Clamp(y, 0, Math.Max(0, contentH - 400));
+    internal Config WorkForTest => work;
+
+    /// <summary>The window, <paramref name="winW"/> by <paramref name="winH"/> (in its own units), title bar included.</summary>
+    void Draw(float winW, float winH)
+    {
         var c = canvas;
         ux.BeginFrame(c);
-        Win32.GetClientRect(hwnd, out var rc);
-        float W = rc.Width / scale, H = rc.Height / scale - GlassCaption.H;
+        float W = winW, H = winH - GlassCaption.H;
         // Windows' acrylic is the blurred desktop behind the window; a tint keeps text readable over it,
         // stronger when maximized (a whole screen of wallpaper showing through reads as a wash of color)
         // One tint whatever the window's size (it used to be much heavier maximized)
@@ -285,7 +318,7 @@ public sealed unsafe partial class SettingsWindow
         c.Fill(new Box(0, 0, Side, H + GlassCaption.H), Col.Hex(0x202026, 0.62f));
         c.Fill(new Box(Side, 0, W - Side, H + GlassCaption.H), Col.Hex(0x18181c, 0.74f));
         c.Fill(new Box(Side, 0, 1, H + GlassCaption.H), Col.White.A(0.06f));   // the sidebar's edge, a translucent line
-        caption.Draw(c, ux, W);
+        caption?.Draw(c, ux, W);
         // the page below the title bar (pointer positions are moved up to match, in Handle)
         var page = Matrix3x2.CreateTranslation(0, GlassCaption.H);
         c.Transform = page;

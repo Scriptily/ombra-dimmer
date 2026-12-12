@@ -25,14 +25,51 @@ public sealed unsafe class Tray
         return d;
     }
 
+    int size;
+
     nint Icon(string state)
     {
+        if (size == 0) size = TraySize(PrimaryDpi());
         if (icons.TryGetValue(state, out var h)) return h;
-        string file = Path.Combine(AppContext.BaseDirectory, "assets", $"tray-{state}.ico");
-        int size = Win32.GetSystemMetrics(49 /*SM_CXSMICON*/);
-        h = Win32.LoadImageW(0, file, 1, size, size, 0x10 /*LR_LOADFROMFILE*/);
-        if (h == 0) h = Win32.LoadImageW(0, Path.Combine(AppContext.BaseDirectory, "assets", "ombra.ico"), 1, size, size, 0x10);
-        return icons[state] = h;
+        return icons[state] = Load(state, size);
+    }
+
+    /// <summary>The tray draws its icons at the small-icon size of the primary screen's scale (16 px at 100%, 28 at
+    /// 175%, 32 at 200%). Loaded at the size of the scale Ombra started at, Windows stretched it after a change.</summary>
+    internal static int TraySize(uint dpi) => Win32.GetSystemMetricsForDpi(49 /*SM_CXSMICON*/, dpi);
+
+    static uint PrimaryDpi()
+    {
+        nint mon = Win32.MonitorFromPoint(default, 1 /*MONITOR_DEFAULTTOPRIMARY*/);
+        return mon != 0 && Win32.GetDpiForMonitor(mon, 0, out uint dpi, out _) == 0 ? dpi : Win32.GetDpiForSystem();
+    }
+
+    /// <summary>A state's icon at exactly this size, the file's own picture for it (32 px and under are drawn without
+    /// the glow, which bleeds into the thin crescent there); the app icon if the file is missing.</summary>
+    internal static nint Load(string state, int size, string dir = null)
+    {
+        dir ??= Path.Combine(AppContext.BaseDirectory, "assets");
+        nint h = Win32.LoadImageW(0, Path.Combine(dir, $"tray-{state}.ico"), 1, size, size, 0x10 /*LR_LOADFROMFILE*/);
+        return h != 0 ? h : Win32.LoadImageW(0, Path.Combine(dir, "ombra.ico"), 1, size, size, 0x10);
+    }
+
+    /// <summary>The screen's scale may have changed: if the tray wants another size now, swap the icon in place.</summary>
+    public void Rescale()
+    {
+        int want = TraySize(PrimaryDpi());
+        if (want == size) return;
+        var old = icons.Values.ToArray();
+        icons.Clear();
+        size = want;
+        if (added && shownIcon != null)
+        {
+            var d = Data();
+            d.uFlags = Win32.NIF_ICON;
+            d.hIcon = Icon(shownIcon);
+            Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &d);
+        }
+        foreach (var h in old) if (h != 0) Win32.DestroyIcon(h);
+        Log.I("tray", $"icon now {size} px");
     }
 
     public void Add()

@@ -36,7 +36,7 @@ gdi32.GetDIBits.argtypes = [wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, ctypes.c_void_
 gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
 gdi32.DeleteDC.argtypes = [wt.HDC]
 
-WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_KEYDOWN = 0x200, 0x201, 0x202, 0x100
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_KEYDOWN, WM_KEYUP = 0x200, 0x201, 0x202, 0x100, 0x101
 WM_QUIT_APP = 0x8000 + 9
 
 
@@ -138,7 +138,7 @@ def main():
             if cmd == 'click': click(hwnd, zf, arg); time.sleep(0.7)
             elif cmd == 'wait': time.sleep(float(arg))
             elif cmd == 'shot': capture(hwnd, arg)
-            elif cmd == 'esc': user32.PostMessageW(hwnd, WM_KEYDOWN, 0x1B, 0); time.sleep(0.5)
+            elif cmd == 'esc': user32.PostMessageW(hwnd, WM_KEYDOWN, 0x1B, 0); time.sleep(0.08); user32.PostMessageW(hwnd, WM_KEYUP, 0x1B, 0); time.sleep(0.5)   # the window closes when Esc is let go
             elif cmd == 'size':
                 w, h = (int(v) for v in arg.split('x'))
                 user32.SetWindowPos(hwnd, None, 40, 40, w, h, 0x14)   # NOZORDER | NOACTIVATE

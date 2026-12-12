@@ -1,11 +1,42 @@
 # Changelog
 
-Versions are MAJOR.MINOR.PATCH. The first number changes only for a big
-overhaul, the second whenever a feature is added or removed, and the third
-grows by the number of fixes and changes in a release (three fixes after 1.4.0
-make 1.4.3). Each release's section below is also its GitHub release notes.
+Version numbers are MAJOR.MINOR, with a third number only for fixes. The first
+changes only for a big overhaul, the second whenever a feature is added or
+removed. A release that only fixes and adjusts things adds a third number that
+counts its changes, so 1.4 with three fixes is 1.4.3. The first release was
+named 1.0.0 and has been renamed 1.0. Each release's section below is also its
+GitHub release notes.
 
-## [1.0.0] - 2026-12-01
+## [Unreleased]
+
+### Changed
+
+- A new icon: a crescent moon in amber, orange and rose on a dark tile, with a
+  soft glow behind it. Ombra's old icon used the same teal and violet as
+  Isola's, so the two looked alike side by side in the taskbar. At 32 px and
+  under (the tray, title bars, a taskbar at 100%), the glow is left out,
+  because at that size it washes over the thin crescent. The tray still shows
+  the state: the same icon darker while a display is dimmed, and grey with two
+  bars while paused.
+- Version numbers drop the trailing ".0". The first release, 1.0.0, is now
+  1.0, and a release with three fixes after 1.1 would be 1.1.3. Ombra and its
+  setup show versions this way too.
+- Esc closes Settings and the setup when you let go of the key, not when you
+  press it. Closed on the press, the window was gone before the key came back
+  up, and the release went to whatever was behind it, like a game or a
+  full-screen video.
+
+### Fixed
+
+- The tray icon stays sharp after the screen's scale changes. Ombra loaded it
+  at the size for the scale it started at, and after a change Windows
+  stretched it. It now loads the size the current scale needs and swaps it
+  when the scale changes.
+- The title bar in Settings and the setup showed the icon's 256 px picture
+  shrunk to 16 px. It now uses the picture made for its size, and the setup's
+  taskbar button gets one at the screen's scale.
+
+## [1.0] - 2026-12-01
 
 ### Added
 

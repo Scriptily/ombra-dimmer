@@ -57,6 +57,8 @@ public sealed class Ux
 
     public void BeginFrame(Canvas c) { C = c; building.Clear(); touched.Clear(); }
 
+    /// <summary>The click targets the last frame drew (the tests look up controls by them).</summary>
+    public IReadOnlyList<Zone> Zones => live;
     /// <summary>
     /// Forget the last frame's click targets right now - called the moment a
     /// page or tab changes, so the old page's buttons can't be pressed in the

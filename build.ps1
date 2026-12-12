@@ -17,7 +17,7 @@ param([switch]$Release, [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $version = (Get-Content -Raw VERSION).Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION must be x.y.z, got '$version'" }
+if ($version -notmatch '^\d+\.\d+(\.\d+)?$') { throw "VERSION must be x.y (or x.y.z with fixes after x.y), got '$version'" }
 $repo = "Scriptily/ombra-dimmer"
 $tag = "v$version"
 
@@ -46,7 +46,9 @@ if ($Release) {
 
 if (-not $SkipTests) { Step "tests" { dotnet run -c Release --project tests\Ombra.Tests.csproj } }
 
-# Fresh output folders each time: nothing from an older build can end up in the payload.
+# Fresh output folders each time: nothing from an older build can end up in the payload. Older builds' folders
+# go first (each is tens of MB and never used again).
+Get-ChildItem (Join-Path $PSScriptRoot 'publish') -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 $out = Join-Path $PSScriptRoot "publish\$version-$(Get-Date -Format yyyyMMddHHmmss)"
 $app = Join-Path $out 'app'
 $payload = Join-Path $out 'payload.zip'

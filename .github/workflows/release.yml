@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes a version: push a tag "vX.Y.Z" (VERSION and CHANGELOG.md updated
+# Publishes a version: push a tag "vX.Y", or "vX.Y.Z" for fixes after X.Y (VERSION and CHANGELOG.md updated
 # first), or run this by hand with a tag that already exists to rebuild it.
 # Run again for a version already published, it rebuilds and attests but
 # leaves the published release, its scan and the changelog as they are.
@@ -12,11 +12,11 @@ name: Release
 # back to CHANGELOG.md on main.
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ['v[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build and publish, e.g. v1.0.1'
+        description: 'Existing tag to build and publish, e.g. v1.1 or v1.1.3'
         required: true
 
 permissions:
