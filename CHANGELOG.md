@@ -38,6 +38,10 @@ GitHub release notes.
   shrunk to 16 px. It now uses the picture made for its size, and the setup's
   taskbar button gets one at the screen's scale.
 
+### VirusTotal
+
+No security vendor flagged `OmbraSetup.exe`: 0 of 69 on 2026-12-12. [Full report](https://www.virustotal.com/gui/file/3950e9ef4f41b942490cf1ea5f5944cad9e65268b3105d5f9974addf91383bbe)
+
 ## [1.0] - 2026-12-01
 
 ### Added
