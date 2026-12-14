@@ -31,6 +31,10 @@ GitHub release notes.
   title as to its own card. Notes now sit just under their card, lined up with
   its text, with room before the next section.
 
+### VirusTotal
+
+No security vendor flagged `OmbraSetup.exe`: 0 of 69 on 2026-12-14. [Full report](https://www.virustotal.com/gui/file/69a253eb6b63c567901063e0ed25697516a85d1fb984fbb90fd90608734e91a3)
+
 ## [1.1] - 2026-12-12
 
 ### Changed
