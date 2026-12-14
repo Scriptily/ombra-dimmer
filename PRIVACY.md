@@ -29,8 +29,8 @@ this is stored or sent.
 - It changes the brightness of the displays it dims, and always puts it back:
   on wake, when you lock the PC, before sleep, when you quit, and when Windows
   signs out or shuts down.
-- It starts with Windows through a sign-in task and a Run entry for your
-  account (General -> Start with Windows).
+- It starts with Windows through a sign-in task for your account, or a Run
+  entry where the task can't be made (General -> Start with Windows).
 - Its setup adds a Start menu shortcut and an entry in Installed apps.
   Uninstalling removes all of it and puts back any brightness left down.
 

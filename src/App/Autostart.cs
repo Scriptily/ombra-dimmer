@@ -14,9 +14,14 @@ namespace Ombra.Shared;
 /// administrator rights; verified). Task Scheduler gives tasks below-normal
 /// priority by default, so it is set to normal.
 ///
-/// The Run entry stays as a backup: if the task is ever missing or disabled,
-/// Ombra still starts, later. When both fire, the second copy sees the
-/// first and exits silently (--autostart).
+/// One entry, never both, and nothing written when it's already right. Ombra
+/// used to re-register its task on every launch (schtasks /create from a file
+/// in %TEMP%) and keep a Run entry beside it as a backup: on 2026-12-14,
+/// seconds after updating itself to 1.2, Microsoft Defender's behavior model
+/// took that for malware persistence (Behavior:Win32/Persistence.A!ml) and
+/// quarantined Ombra, as it had Isola three days before. The Run entry is now
+/// only the fallback for when the task can't be registered, and an old backup
+/// entry is removed once the task is in place.
 /// </summary>
 public static class Autostart
 {
@@ -59,16 +64,41 @@ public static class Autostart
         return "{\n  \"StartWithWindows\": " + val + "\n}";
     }
 
-    /// <summary>Registers the sign-in task (replacing an old one) and the Run backup. True if the task is in place.</summary>
-    public static bool Enable(string exe, Action<string> log)
+    /// <summary>Starts Ombra at sign-in through one entry: its task, or the Run entry where the task can't be
+    /// registered. Nothing is written when that's already so. True if the task is in place.</summary>
+    public static bool Enable(string exe, Action<string> log) =>
+        Ensure(exe, log, TaskTarget, x => RegisterTask(x, log), ReadRun, v => WriteRun(v, log));
+
+    /// <summary>The decision, apart from the registry and Task Scheduler (tests drive it with fakes).
+    /// writeRun(null) removes the Run entry.</summary>
+    internal static bool Ensure(string exe, Action<string> log, Func<string> taskTarget, Func<string, bool> registerTask,
+        Func<string> readRun, Action<string> writeRun)
+    {
+        bool task = string.Equals(taskTarget(), exe, StringComparison.OrdinalIgnoreCase) || registerTask(exe);
+        string want = task ? null : RunCommand(exe);
+        if (readRun() != want) writeRun(want);
+        return task;
+    }
+
+    public static string RunCommand(string exe) => $"\"{exe}\" {Arg}";
+
+    static string ReadRun()
+    {
+        try { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue(RunValue) as string; } catch { return null; }
+    }
+
+    static void WriteRun(string value, Action<string> log)
     {
         try
         {
             using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-            string want = $"\"{exe}\" {Arg}";
-            if (k.GetValue(RunValue) as string != want) k.SetValue(RunValue, want);
+            if (value == null) k.DeleteValue(RunValue, false); else k.SetValue(RunValue, value);
         }
         catch (Exception ex) { log?.Invoke("Run entry failed: " + ex.Message); }
+    }
+
+    static bool RegisterTask(string exe, Action<string> log)
+    {
         string xml = Path.Combine(Path.GetTempPath(), "ombra-task-" + Environment.ProcessId + ".xml");
         try
         {

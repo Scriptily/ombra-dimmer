@@ -228,8 +228,18 @@ public sealed unsafe partial class App
     {
         // a copy run from the project folder never registers itself to start with Windows
         if (Environment.ProcessPath == null || Pretend || File.Exists(Path.Combine(Paths.Home, "Ombra.csproj"))) return;
-        if (Cfg.StartWithWindows) Shared.Autostart.Enable(Environment.ProcessPath, s => Log.W("app", s));
-        else Shared.Autostart.Disable(s => Log.W("app", s));
+        bool want = Cfg.StartWithWindows; string exe = Environment.ProcessPath;
+        // schtasks takes a moment: off the UI thread. Already in place (every launch but the first after an install),
+        // nothing is written: rewriting it at every launch is what Defender took for malware persistence
+        Task.Run(() =>
+        {
+            try
+            {
+                if (!want) { Shared.Autostart.Disable(s => Log.W("app", s)); return; }
+                if (!Shared.Autostart.Enable(exe, s => Log.W("app", s))) Log.I("app", "starts at sign-in through the Run entry only");
+            }
+            catch (Exception ex) { Log.W("app", "couldn't update autostart: " + ex.Message); }
+        });
     }
 
     // ---- leaving -------------------------------------------------------------------------

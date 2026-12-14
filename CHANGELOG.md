@@ -9,6 +9,16 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows Defender could flag Ombra as Behavior:Win32/Persistence.A!ml and
+  remove it, as it did on one PC right after the update to 1.2. Every time it
+  started, Ombra registered its sign-in task again and kept a Run entry in the
+  registry next to it, which is the kind of repeated startup writing that
+  detection looks for. Ombra now registers the task once and leaves it alone.
+  The Run entry is only used when the task can't be made, and an old one is
+  removed.
+
 ## [1.2] - 2026-12-14
 
 ### Added

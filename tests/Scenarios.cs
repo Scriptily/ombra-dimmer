@@ -818,4 +818,40 @@ public static partial class Scenarios
         var mismatch = Updater.Latest(Releases(("v9.0.0", Asset + "9", sha, "sha256:" + new string('c', 64))));
         Eq(null, mismatch?.sha, "a checksum GitHub's digest contradicts isn't trusted");
     }
+
+    [Scenario("starting with Windows takes one entry and writes nothing when it's already right: the task in place means no re-registering and no Run entry beside it (Defender took the pair, rewritten at every launch, for malware persistence); the Run entry only where the task can't be registered")]
+    public static void AutostartOneEntryNoRewrites()
+    {
+        const string exe = @"C:\Users\Someone\AppData\Local\Programs\Ombra\Ombra.exe";
+        string run = Ombra.Shared.Autostart.RunCommand(exe);
+        (bool task, int registers, int runWrites, string runAfter) Go(string target, string runBefore, bool canRegister = true)
+        {
+            int registers = 0, writes = 0; string runNow = runBefore;
+            bool task = Ombra.Shared.Autostart.Ensure(exe, null, () => target, _ => { registers++; return canRegister; }, () => runNow, v => { writes++; runNow = v; });
+            return (task, registers, writes, runNow);
+        }
+
+        var r = Go(exe, null);
+        True(r.task, "the task in place");
+        Eq(0, r.registers, "a launch with the task already right registers nothing");
+        Eq(0, r.runWrites, "and touches no Run entry");
+
+        r = Go(exe.ToUpperInvariant(), run);
+        Eq(0, r.registers, "the same path in other case is the same task");
+        Eq(null, r.runAfter, "an older version's backup Run entry is removed");
+
+        r = Go(null, null);
+        Eq(1, r.registers, "no task: it's registered once");
+        Eq(0, r.runWrites, "with no Run entry beside it");
+
+        r = Go(@"D:\Old\Ombra.exe", run);
+        Eq(1, r.registers, "a task starting another copy is replaced");
+        Eq(null, r.runAfter, "and the Run entry goes");
+
+        r = Go(null, null, canRegister: false);
+        True(!r.task, "the task can't be registered");
+        Eq(run, r.runAfter, "so the Run entry starts it instead");
+        r = Go(null, run, canRegister: false);
+        Eq(0, r.runWrites, "a Run entry already right isn't written again");
+    }
 }
