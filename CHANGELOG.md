@@ -9,16 +9,6 @@ GitHub release notes.
 
 ## [Unreleased]
 
-### Fixed
-
-- Windows Defender could flag Ombra as Behavior:Win32/Persistence.A!ml and
-  remove it, as it did on one PC right after the update to 1.2. Every time it
-  started, Ombra registered its sign-in task again and kept a Run entry in the
-  registry next to it, which is the kind of repeated startup writing that
-  detection looks for. Ombra now registers the task once and leaves it alone.
-  The Run entry is only used when the task can't be made, and an old one is
-  removed.
-
 ## [1.2] - 2026-12-14
 
 ### Added
@@ -28,13 +18,18 @@ GitHub release notes.
 
 ### Fixed
 
+- Windows Defender could flag Ombra as Behavior:Win32/Persistence.A!ml and
+  remove it, as it did on one PC right after an update. Every time it started,
+  Ombra registered its sign-in task again and kept a Run entry in the registry
+  next to it, which is the kind of repeated startup writing that detection
+  looks for. Ombra now registers the task once and leaves it alone. The Run
+  entry is only used when the task can't be made, and an old one is removed.
+  The first build of 1.2 still had the old behavior and was taken down after
+  about 20 minutes. If Ombra updated to it in that time, download this setup
+  and run it: the updater won't offer a version with the same number.
 - The note under the displays in Settings sat as close to the next section's
   title as to its own card. Notes now sit just under their card, lined up with
   its text, with room before the next section.
-
-### VirusTotal
-
-No security vendor flagged `OmbraSetup.exe`: 0 of 69 on 2026-12-14. [Full report](https://www.virustotal.com/gui/file/7791b9485acb16d581bc044981a1f9a1ff730c22f55b884ec3f026073d27a669)
 
 ## [1.1] - 2026-12-12
 
