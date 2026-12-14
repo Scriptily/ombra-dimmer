@@ -9,6 +9,8 @@ GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2] - 2026-12-14
+
 ### Added
 
 - A Windows notification when Ombra has updated, whether it updated itself or
