@@ -29,8 +29,9 @@ leaves a display alone while a full-screen game or video plays on it.
 Download `OmbraSetup.exe` from the
 [latest release](https://github.com/Scriptily/ombra-dimmer/releases/latest)
 and run it. It installs for your account only, without administrator rights,
-and updates itself from the releases here. The setup isn't code-signed, so
-Windows may stop it the first time: choose **More info**, then **Run anyway**.
+and updates itself from the releases here, with a notification when it has.
+The setup isn't code-signed, so Windows may stop it the first time: choose
+**More info**, then **Run anyway**.
 GitHub Actions builds every release from this source, and each release's notes
 link a [VirusTotal](https://www.virustotal.com/) scan of the setup.
 

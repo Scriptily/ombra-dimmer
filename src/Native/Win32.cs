@@ -366,7 +366,7 @@ public static unsafe partial class Win32
     [LibraryImport("shell32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ILRemoveLastID(nint pidl);
     [LibraryImport("shell32.dll")] public static partial void ILFree(nint pidl);
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)] public static partial int SHCreateItemFromParsingName(string path, nint bc, in Guid riid, out nint ppv);
-    public const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4, NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4, NIF_SHOWTIP = 0x80;
+    public const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4, NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4, NIF_INFO = 0x10, NIF_SHOWTIP = 0x80, NIIF_RESPECT_QUIET_TIME = 0x80;
     public const uint SEE_MASK_INVOKEIDLIST = 0xC, SEE_MASK_NOASYNC = 0x100, SEE_MASK_FLAG_NO_UI = 0x400;
 
     [LibraryImport("ole32.dll")] public static partial int OleInitialize(nint reserved);

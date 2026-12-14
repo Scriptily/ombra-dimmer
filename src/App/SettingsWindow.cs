@@ -304,12 +304,15 @@ public sealed unsafe partial class SettingsWindow
     internal Ux UxForTest => ux;
     internal void ScrollForTest(float y) => scrollTarget = Math.Clamp(y, 0, Math.Max(0, contentH - 400));
     internal Config WorkForTest => work;
+    /// <summary>When set, each frame's headers, cards and notes as laid out (the tests measure the gaps between them).</summary>
+    internal List<(string kind, Box box)> LaidOutForTest;
 
     /// <summary>The window, <paramref name="winW"/> by <paramref name="winH"/> (in its own units), title bar included.</summary>
     void Draw(float winW, float winH)
     {
         var c = canvas;
         ux.BeginFrame(c);
+        LaidOutForTest?.Clear();
         float W = winW, H = winH - GlassCaption.H;
         // Windows' acrylic is the blurred desktop behind the window; a tint keeps text readable over it,
         // stronger when maximized (a whole screen of wallpaper showing through reads as a wash of color)
@@ -397,25 +400,48 @@ public sealed unsafe partial class SettingsWindow
     /// <summary>Row-by-row layout for settings cards.</summary>
     sealed class Layout
     {
-        readonly Canvas c; public float X, Y, W;
+        readonly SettingsWindow s; readonly Canvas c; public float X, Y, W;
         bool inCard; readonly bool noCard;
-        public Layout(SettingsWindow s, Canvas c, float x, float y, float w) { this.c = c; X = x; Y = y; W = w; }
-        public Layout(SettingsWindow s, NoCard n, float x, float y, float w) { c = n.C; noCard = true; X = x; Y = y; W = w; }
-        public void Header(string t) { End(); c.Text(t.ToUpperInvariant(), new Box(X + 4, Y, W, 18), 11, Col.White.A(0.5f), FontWeight.Bold); Y += 24; }
-        public void End() { if (inCard) { inCard = false; Y += 14; } }
+        // a note just drawn (what follows keeps its distance), and where the last card ended (a note tucks under it)
+        bool afterNote; float cardEnd = float.NaN;
+        public Layout(SettingsWindow s, Canvas c, float x, float y, float w) { this.s = s; this.c = c; X = x; Y = y; W = w; }
+        public Layout(SettingsWindow s, NoCard n, float x, float y, float w) { this.s = s; c = n.C; noCard = true; X = x; Y = y; W = w; }
+        public void Header(string t)
+        {
+            End(); Clear();
+            var b = new Box(X + 4, Y, W, 18);
+            c.Text(t.ToUpperInvariant(), b, 11, Col.White.A(0.5f), FontWeight.Bold);
+            s.LaidOutForTest?.Add(("header", b));
+            Y += 24;
+        }
+        public void End() { if (inCard) { inCard = false; Y += 14; cardEnd = Y; } }
+        /// <summary>The room after a note, before the next header or card: without it a note sat on the next title.</summary>
+        void Clear() { if (afterNote) { afterNote = false; Y += 12; } cardEnd = float.NaN; }
         public Box Row(float h = 52)
         {
+            if (!inCard) Clear();
             inCard = true;
             var b = new Box(X, Y, W, h);
-            if (!noCard) c.Fill(b, Col.White.A(0.055f), 8);
+            if (!noCard) { c.Fill(b, Col.White.A(0.055f), 8); s.LaidOutForTest?.Add(("row", b)); }
             Y += h + 3;
             return b;
         }
+        /// <summary>
+        /// A line or two about what's above. Under a card it tucks up close and lines up with the card's own text, so
+        /// it reads as that card's footnote, not as the start of the next section. As tall as its text wraps to.
+        /// </summary>
         public void Note(string t)
         {
-            float hh = Math.Max(18, c.Measure(t, 11.5f, FontWeight.Normal, W - 8, true).h);
-            c.Text(t, new Box(X + 4, Y, W - 8, hh + 2), 11.5f, Col.White.A(0.45f), FontWeight.Normal, HAlign.Left, VAlign.Top, true);
-            Y += hh + 6;
+            End();
+            bool underCard = Y == cardEnd;
+            if (underCard) Y -= 6;
+            float inset = underCard ? 20 : 4;
+            float hh = Math.Max(18, c.Measure(t, 11.5f, FontWeight.Normal, W - 2 * inset, true).h);
+            var b = new Box(X + inset, Y, W - 2 * inset, hh);
+            c.Text(t, new Box(b.X, b.Y, b.W, hh + 2), 11.5f, Col.White.A(0.45f), FontWeight.Normal, HAlign.Left, VAlign.Top, true);
+            s.LaidOutForTest?.Add(("note", b));
+            Y += hh + 4;
+            afterNote = true; cardEnd = float.NaN;
         }
     }
 
@@ -947,7 +973,6 @@ public sealed unsafe partial class SettingsWindow
         }
         L.End();
         L.Note("Its brightness turns the display's own light down, saving power and, on OLED screens, wear. A dark overlay works on any display, TVs included.");
-        L.Y += 10;
         L.Header("What keeps a display awake");
         Toggle(L, "own", "Each display on its own", "Using one display doesn't keep the others awake", work.EachDisplayOnItsOwn, v => work.EachDisplayOnItsOwn = v,
             "Ombra watches where the pointer is and which window you're typing in. A display you aren't using dims even while you work on another.");

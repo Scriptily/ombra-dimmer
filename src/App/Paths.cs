@@ -30,4 +30,6 @@ public static class Paths
     public static string LogFile => Path.Combine(Home, "ombra.log");
     /// <summary>The brightness each display had before Ombra dimmed it, kept until it's put back (see Journal).</summary>
     public static string Journal => Path.Combine(Home, "restore.json");
+    /// <summary>The version that last ran here, to tell after an update that one happened (however it was installed).</summary>
+    public static string LastRun => Path.Combine(Home, "last-run-version.txt");
 }

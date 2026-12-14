@@ -307,4 +307,41 @@ public static partial class Scenarios
         Eq("window", win.Escape(false), "the release closes the window");
         Eq(null, win.Escape(false), "once");
     }
+
+    [Scenario("a note under a card reads as its footnote: closer to the card than to the next section's title, lined up with the card's text, and never cut short")]
+    public static void NotesTuckUnderTheirCard()
+    {
+        Ui.Reset(); var clock = new FakeClock(); Ui.Clock = clock;
+        var sys = new FakeSystem();
+        sys.Add("laptop", "Built-in display", new FakeBrightness(80), true);
+        sys.Add("monitor", "Monitor", new FakeBrightness(60));
+        App.App app = null;
+        var dm = new Dimmer(sys, () => app.Cfg, (b, d) => new InlineQueue(b), a => a());
+        app = new App.App(new Config(), sys, dm, new Updater(clock), Path.Combine(Path.GetTempPath(), $"ombra-test-{Guid.NewGuid():N}.json"));
+        dm.Start(); clock.Advance(1);
+        var win = new SettingsWindow(app) { LaidOutForTest = new() };
+        win.OpenForTest();
+        using var off = new Offscreen(880, 660);
+        int checkedNotes = 0;
+        foreach (var (page, _) in SettingsWindow.Sections)
+        {
+            win.GoTo(page);
+            for (int i = 0; i < 30; i++) { off.Draw(ctx => win.DrawForTest(ctx, 880, 660)); win.UxForTest.Step(1 / 60.0); }
+            var laid = win.LaidOutForTest;
+            for (int i = 0; i < laid.Count; i++)
+            {
+                if (laid[i].kind != "note" || i == 0 || laid[i - 1].kind != "row") continue;
+                var card = laid[i - 1].box; var note = laid[i].box;
+                float above = note.Y - card.Bottom;
+                True(note.X == card.X + 20 && Math.Abs(note.Right - (card.Right - 20)) < 0.01f, $"{page}: the note lines up with the card's text ({note.X:0}..{note.Right:0}, card {card.X:0}..{card.Right:0})");
+                True(note.H > 20, $"{page}: the long note wraps to the lines it needs ({note.H:0} px)");
+                var next = laid.Skip(i + 1).FirstOrDefault(e => e.kind is "header" or "row");
+                if (next.kind == null) continue;
+                float below = next.box.Y - note.Bottom;
+                True(below > above, $"{page}: the gap after the note ({below:0} px) is larger than the one from its card ({above:0} px)");
+                checkedNotes++;
+            }
+        }
+        True(checkedNotes > 0, "a note under a card, followed by more, was found and measured");
+    }
 }

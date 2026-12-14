@@ -110,6 +110,12 @@ public sealed unsafe partial class App
         if (Pretend) Log.I("app", "pretending: nothing on this PC's displays is changed");
         // a test copy (its own data folder, the demo desk, a dry run) stays out of the tray: one icon there is the real Ombra
         if (Instance.Length == 0) tray.Add();
+        // a newer version than last time: say so, however it was installed (the updater, Settings, a setup run by hand)
+        if (Updater.JustUpdated(Paths.LastRun, typeof(App).Assembly.GetName().Version, args.Contains("--updated")) is { } v)
+        {
+            Log.I("app", $"updated to {v}");
+            tray.Notify($"Ombra updated to {v}", "Select to see what's new.", () => Win32.ShellExecute($"https://github.com/{Updater.Repo}/releases/tag/v{v}"));
+        }
 
         SyncAutostart();
         Updater = new Updater(Ui.Clock) { Cfg = () => Cfg };

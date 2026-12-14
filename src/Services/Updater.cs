@@ -201,6 +201,21 @@ public sealed class Updater
     public static string Short(Version v) => v.Build > 0 ? $"{v.Major}.{v.Minor}.{v.Build}" : $"{v.Major}.{v.Minor}";
 
     /// <summary>
+    /// The version to announce as just installed, or null: this one is newer than the version that last ran here.
+    /// Reads and then rewrites <paramref name="file"/>. With no record (the first run, or the update came from a
+    /// version that kept none) it goes by whether the setup said it was an update (<c>--updated</c>), so a fresh
+    /// install isn't announced as an update, and a repair or an older setup never is.
+    /// </summary>
+    public static string JustUpdated(string file, Version current, bool setupSaysUpdated)
+    {
+        string last = null;
+        try { if (File.Exists(file)) last = File.ReadAllText(file).Trim(); } catch { }
+        try { File.WriteAllText(file, Short(current)); } catch (Exception ex) { Log.W("update", "couldn't note this version: " + ex.Message); }
+        bool newer = Version.TryParse(last, out var was) ? Three(current) > Three(was) : setupSaysUpdated;
+        return newer ? Short(current) : null;
+    }
+
+    /// <summary>
     /// Major, minor and patch, a missing patch counted as 0: tag "v1.0" and this build's 1.0.0.0 are the same
     /// version (otherwise 1.0 sorts below 1.0.0.0, and the comparison only works by accident).
     /// </summary>

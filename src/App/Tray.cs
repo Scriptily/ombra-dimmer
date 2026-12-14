@@ -14,7 +14,7 @@ public sealed unsafe class Tray
     bool added;
     string shownIcon, shownTip;
     readonly Dictionary<string, nint> icons = new();
-    const uint NIN_SELECT = 0x400, NIN_KEYSELECT = 0x401, NOTIFYICON_VERSION_4 = 4;
+    const uint NIN_SELECT = 0x400, NIN_KEYSELECT = 0x401, NIN_BALLOONTIMEOUT = 0x404, NIN_BALLOONUSERCLICK = 0x405, NOTIFYICON_VERSION_4 = 4;
     const int CmdOpen = 1, CmdDim = 2, CmdPause30 = 3, CmdPause60 = 4, CmdPauseOn = 5, CmdResume = 6, CmdQuit = 9;
 
     public Tray(App a, nint window) { app = a; hwnd = window; }
@@ -85,6 +85,7 @@ public sealed unsafe class Tray
         Win32.Shell_NotifyIconW(Win32.NIM_SETVERSION, &d);
         shownIcon = icon; shownTip = tip;
         if (!added) Log.W("tray", "couldn't add the tray icon");
+        ShowPending();
     }
 
     static void Tip(ref NOTIFYICONDATAW d, string s)
@@ -127,6 +128,67 @@ public sealed unsafe class Tray
         shownIcon = icon; shownTip = tip;
     }
 
+    string pendingTitle, pendingText; Action pendingClick, balloonClick;
+
+    /// <summary>
+    /// A Windows notification from the tray icon (it lands in the notification center like any app's). Waits for the
+    /// icon if it isn't in the tray yet: at sign-in the taskbar can come up after Ombra.
+    /// </summary>
+    public void Notify(string title, string text, Action onClick = null)
+    {
+        pendingTitle = title; pendingText = text; pendingClick = onClick;
+        ShowPending();
+    }
+
+    /// <summary>
+    /// The size of the app icon's picture a notification goes out with. Windows keeps the icon an app's first
+    /// notification came with and heads all of them with it, drawn inverted when it finds it dark: the tray's own small
+    /// icons, a dark tile without the glow, came out as a white tile with a blue crescent. The 48 px picture keeps its
+    /// glow and shows as it is.
+    /// </summary>
+    internal const int NotifyFaceSize = 48;
+
+    void ShowPending()
+    {
+        if (pendingTitle == null || !added) return;
+        nint face = Win32.LoadImageW(0, Path.Combine(AppContext.BaseDirectory, "assets", "ombra.ico"), 1, NotifyFaceSize, NotifyFaceSize, 0x10 /*LR_LOADFROMFILE*/);
+        if (face != 0) { var f = Data(); f.uFlags = Win32.NIF_ICON; f.hIcon = face; Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &f); }
+        var d = Balloon(Data(), pendingTitle, pendingText);
+        if (Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &d))
+        {
+            Log.I("tray", "notified: " + pendingTitle);
+            balloonClick = pendingClick;
+            pendingTitle = null; pendingText = null; pendingClick = null;
+        }
+        else Log.W("tray", "couldn't show the notification: " + pendingTitle);
+        if (face == 0) return;
+        // the tray's own icon comes back once Windows has drawn the notification (it reads the icon after this returns)
+        Ui.After(8, () =>
+        {
+            if (added && shownIcon != null) { var r = Data(); r.uFlags = Win32.NIF_ICON; r.hIcon = Icon(shownIcon); Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &r); }
+            Win32.DestroyIcon(face);
+        });
+    }
+
+    /// <summary>
+    /// The tray icon's data, made into a plain notification: Windows heads it with the tray icon and Ombra's name.
+    /// No large icon of its own: it only repeated the header's, and Windows draws the notification after this call
+    /// returns, so an icon freed straight away left an empty space and garbled the header.
+    /// </summary>
+    internal static NOTIFYICONDATAW Balloon(NOTIFYICONDATAW d, string title, string text)
+    {
+        d.uFlags |= Win32.NIF_INFO;
+        title = title.Length > 63 ? title[..63] : title;
+        text = text.Length > 255 ? text[..255] : text;
+        for (int i = 0; i < title.Length; i++) d.szInfoTitle[i] = title[i];
+        d.szInfoTitle[title.Length] = '\0';
+        for (int i = 0; i < text.Length; i++) d.szInfo[i] = text[i];
+        d.szInfo[text.Length] = '\0';
+        d.dwInfoFlags = Win32.NIIF_RESPECT_QUIET_TIME;
+        d.hBalloonIcon = 0;
+        return d;
+    }
+
     public void Remove()
     {
         if (!added) return;
@@ -141,6 +203,8 @@ public sealed unsafe class Tray
         switch (ev)
         {
             case NIN_SELECT: case NIN_KEYSELECT: app.OpenSettings(); break;
+            case NIN_BALLOONUSERCLICK: { var click = balloonClick; balloonClick = null; click?.Invoke(); break; }
+            case NIN_BALLOONTIMEOUT: balloonClick = null; break;
             case Win32.WM_CONTEXTMENU: Menu(Win32.LoWord(w), Win32.HiWord(w)); break;
         }
     }

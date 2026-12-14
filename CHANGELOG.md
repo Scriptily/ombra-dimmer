@@ -9,6 +9,17 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- A Windows notification when Ombra has updated, whether it updated itself or
+  you ran a newer setup. Select it to see what's new in that version.
+
+### Fixed
+
+- The note under the displays in Settings sat as close to the next section's
+  title as to its own card. Notes now sit just under their card, lined up with
+  its text, with room before the next section.
+
 ## [1.1] - 2026-12-12
 
 ### Changed

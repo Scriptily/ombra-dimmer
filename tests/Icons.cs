@@ -1,6 +1,7 @@
 using Ombra.App;
 using Ombra.Native;
 using Ombra.Render;
+using Ombra.Services;
 using Vortice.WIC;
 
 namespace Ombra.Tests;
@@ -115,5 +116,56 @@ public static partial class Scenarios
         True(dim.color > 25, $"and keeps its color ({dim.color:0})");
         True(awake.color > 80, $"awake is in color ({awake.color:0})");
         True(paused.color < 20, $"paused is grey ({paused.color:0})");
+    }
+
+    [Scenario("a notification goes out with the app icon's glowing picture: Windows keeps the first one an app sends, and draws a dark one inverted")]
+    public static void NotificationFaceIsTheGlowingIcon()
+    {
+        byte[] ico = File.ReadAllBytes(Path.Combine(Assets(), "ombra.ico"));
+        var png = GlassCaption.IcoFrame(ico, Tray.NotifyFaceSize);
+        Eq(Tray.NotifyFaceSize, PngWidth(png), "the file has a picture of exactly that size (Windows would scale another)");
+        var (c, w, h) = Pixels(png);
+        int i = ((h / 2) * w + w / 2) * 4;
+        int r = c[i + 2], g = c[i + 1], b = c[i];
+        True(r > 90 && r > b + 40, $"its middle is the warm glow, not the dark tile Windows turned white (got {r},{g},{b})");
+    }
+
+    [Scenario("after an update Ombra says so once, however it was installed (its updater, Settings, a setup run by hand); never on a first install, a repair or an older version")]
+    public static void AnnouncesAnUpdateOnce()
+    {
+        string f = Path.Combine(Path.GetTempPath(), $"ombra-test-{Guid.NewGuid():N}.txt");
+        try
+        {
+            var v11 = new Version(1, 1, 0, 0); var v12 = new Version(1, 2, 0, 0); var v123 = new Version(1, 2, 3, 0);
+            Eq(null, Updater.JustUpdated(f, v11, false), "a first install: nothing to announce");
+            Eq("1.1", File.ReadAllText(f), "and it notes the version that ran");
+            Eq(null, Updater.JustUpdated(f, v11, false), "the same version again (a restart, a repair)");
+            Eq("1.2", Updater.JustUpdated(f, v12, false), "a newer one, with no word from the setup (installed by hand)");
+            Eq(null, Updater.JustUpdated(f, v12, true), "once: the next start is quiet, even if the setup's word is still there");
+            Eq("1.2.3", Updater.JustUpdated(f, v123, true), "fixes after it");
+            Eq(null, Updater.JustUpdated(f, v12, true), "an older setup run over it isn't an update");
+            File.Delete(f);
+            Eq("1.2", Updater.JustUpdated(f, v12, true), "no record (the version before kept none), but the setup says it updated");
+            File.WriteAllText(f, "1.2.0");
+            Eq(null, Updater.JustUpdated(f, v12, false), "1.2.0 written by hand is 1.2");
+            File.WriteAllText(f, "junk");
+            Eq(null, Updater.JustUpdated(f, v12, false), "a record that can't be read, and no word from the setup: quiet");
+        }
+        finally { File.Delete(f); }
+    }
+
+    [Scenario("the update notification carries its title and text and lands as a plain Windows notification from the tray icon, headed by its icon")]
+    public static unsafe void UpdateNotificationData()
+    {
+        var d = Tray.Balloon(new NOTIFYICONDATAW { uFlags = Win32.NIF_MESSAGE, hBalloonIcon = 42 }, "Ombra updated to 1.2", "Select to see what's new.");
+        True((d.uFlags & Win32.NIF_INFO) != 0, "a notification, not just an icon change");
+        True((d.uFlags & Win32.NIF_MESSAGE) != 0, "the icon's own flags are kept");
+        Eq("Ombra updated to 1.2", new string(d.szInfoTitle), "title");
+        Eq("Select to see what's new.", new string(d.szInfo), "text");
+        Eq(Win32.NIIF_RESPECT_QUIET_TIME, d.dwInfoFlags, "plain, and quiet hours respected");
+        Eq((nint)0, d.hBalloonIcon, "no icon of its own: Windows would draw it after Ombra had freed it");
+        var lng = Tray.Balloon(default, new string('t', 100), new string('x', 400));
+        Eq(63, new string(lng.szInfoTitle).Length, "a long title is cut to fit");
+        Eq(255, new string(lng.szInfo).Length, "and a long text");
     }
 }
