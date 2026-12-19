@@ -19,6 +19,7 @@ public sealed class HardwareThread : IHardwareQueue
     readonly Queue<(bool read, int pct, Action<int?> readDone, Action<bool> setDone, ManualResetEventSlim wait, bool[] result)> jobs = new();
     readonly Thread thread;
     bool stop;
+    (int? level, bool battery)? standby;
 
     public HardwareThread(IBrightness device, string displayName)
     {
@@ -47,6 +48,9 @@ public sealed class HardwareThread : IHardwareQueue
     public void Read(Action<int?> done) { lock (gate) { SayIfStuck(); jobs.Enqueue((true, 0, done, null, null, null)); Monitor.Pulse(gate); } }
     public void Set(int percent, Action<bool> done = null) { lock (gate) { SayIfStuck(); jobs.Enqueue((false, percent, null, done, null, null)); Monitor.Pulse(gate); } }
 
+    /// <summary>Before anything still queued, and kept by the device for every set after it.</summary>
+    public void Standby(int? level, bool battery) { lock (gate) { standby = (level, battery); Monitor.Pulse(gate); } }
+
     public bool SetAndWait(int percent, int timeoutMs)
     {
         var ev = new ManualResetEventSlim(false); var res = new bool[1];
@@ -66,9 +70,16 @@ public sealed class HardwareThread : IHardwareQueue
         while (true)
         {
             (bool read, int pct, Action<int?> readDone, Action<bool> setDone, ManualResetEventSlim wait, bool[] result) job;
+            (int? level, bool battery)? keep;
             lock (gate)
             {
-                while (jobs.Count == 0 && !stop) Monitor.Wait(gate);
+                while (jobs.Count == 0 && standby == null && !stop) Monitor.Wait(gate);
+                keep = standby; standby = null;
+            }
+            if (keep is var (level, battery)) try { dev.Standby(level, battery); } catch (Exception ex) { Log.D("brightness", $"{name}: {ex.Message}"); }
+            lock (gate)
+            {
+                if (jobs.Count == 0 && !stop) continue;
                 if (stop && jobs.Count == 0) return;
                 job = jobs.Dequeue();
                 // a set with newer sets behind it is skipped (unless someone is waiting on it)

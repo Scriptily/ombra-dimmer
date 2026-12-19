@@ -255,6 +255,7 @@ public static partial class Scenarios
         public void Read(Action<int?> done) { int? v = dev.Get(); Ui.After(late, () => done(v)); }
         public void Set(int p, Action<bool> done = null) { bool ok = dev.Set(p); if (done != null) Ui.Post(() => done(ok)); }
         public bool SetAndWait(int p, int timeoutMs) => dev.Set(p);
+        public void Standby(int? level, bool battery) => dev.Standby(level, battery);
         public void Dispose() { }
     }
 
@@ -549,6 +550,180 @@ public static partial class Scenarios
             }
     }
 
+    [Scenario("the charger switching while the laptop is dimmed takes the screen straight to its new level: Windows brought the dimmed one back first (50% on the way to 30%)")]
+    public static void SwitchedWhileDimmed()
+    {
+        // plugged in: 80%, dimmed to 50% (then 20%). On battery: brightness, dim level, wait
+        foreach (var (bright, dim, wait) in new[] { (30, 25, 60.0), (30, 25, 15.0), (80, 20, 15.0), (60, 5, 60.0) })
+            foreach (double at in new[] { 17.5, 22, 50, 70, 90 })
+                foreach (double windows in new[] { 0.02, 0.1, 0.3, 0.6, 1.2 })
+                {
+                    string when = $"battery {bright}%, {dim}% after {wait} s; unplugged at {at} s, Windows {windows} s after";
+                    var r = Desk(null, c => { c.Plugged = new() { DimAfter = 15, DimLevel = 50, Deep = true, DeepAfter = 60, DeepLevel = 20 }; c.Battery = new() { Bright = bright, DimAfter = wait, DimLevel = dim }; });
+                    var hw = r.Hw("laptop");
+                    r.Wait(at - 0.5);
+                    int before = hw.Level, goal = at >= wait ? Math.Min(dim, bright) : bright;
+                    Charger(r, true); r.Wait(windows);
+                    hw.WindowsRestores(true);
+                    int off = Math.Max(Math.Abs(before - goal), Math.Abs(hw.Level - goal));
+                    True(off == Math.Abs(before - goal), when + $": Windows showed {hw.Level}%");
+                    for (int i = 0; i < 300; i++)
+                    {
+                        int still = Math.Abs(hw.Level - goal);
+                        if (still > off) throw new Exception($"{when}: {hw.Level}% on the way from {before}% to {goal}%, after being closer");
+                        off = still;
+                        if (i > 45 && windows >= 0.1) Eq(goal, hw.Level, when + ": stays there");
+                        r.Wait(0.01);
+                    }
+                    Eq(goal, hw.Level, when);
+                    // and back: plugging in wakes it
+                    if (wait == 15) { r.Wait(30); Eq(goal, hw.Level, when + ": dimmed"); }
+                    Eq(80, hw.StoredAc, when + ": stored for the charger");
+                    Charger(r, false); hw.WindowsRestores(false); r.Wait(0.02);
+                    Eq(80, hw.Level, when + ": and back, at once"); r.Wait(3); Eq(80, hw.Level, when + ": and stays");
+                }
+
+        // Windows with a level of its own anyway: put right before it's much seen
+        var w = Desk(null, c => { c.Plugged = new() { DimAfter = 15, DimLevel = 50 }; c.Battery = new() { Bright = 30, DimAfter = 60, DimLevel = 25 }; });
+        w.Wait(22); Charger(w, true); w.Wait(0.15);
+        w.Hw("laptop").Level = 50; w.Wait(0.1);
+        Eq(30, w.Hw("laptop").Level, "within a tenth of a second");
+
+        // asleep or not running, nothing is there to wake the screen: what's stored is never a dimmed level
+        foreach (bool quit in new[] { false, true })
+        {
+            w = Desk(null, c => { c.Plugged.Bright = 80; c.Battery.Bright = 60; });
+            var hw = w.Hw("laptop"); w.Wait(200);
+            Eq((30, 20), (hw.Level, hw.StoredDc), "dimmed, and dimmed if unplugged");
+            if (quit) w.Dm.Stop(); else w.Dm.Suspending();
+            Eq((80, 60), (hw.Level, hw.StoredDc), quit ? "after quitting" : "asleep");
+        }
+        // left alone, both stay one
+        w = Desk(); w.Wait(200); Eq((30, 30), (w.Hw("laptop").StoredAc, w.Hw("laptop").StoredDc), "no brightness set: Windows' own way");
+    }
+
+    [Scenario("the real brightness thread stores the other power source's level before it quits, and after every set")]
+    public static void StandbyOnTheThread()
+    {
+        var dev = new FakeBrightness(80);
+        using var q = new HardwareThread(dev, "test");
+        q.Standby(30, true);
+        True(SpinWait.SpinUntil(() => Volatile.Read(ref dev.StoredDc) == 30, 2000), "stored with nothing else to do");
+        q.Set(50); True(q.SetAndWait(45, 2000), "set");
+        Eq((45, 30), (dev.StoredAc, dev.StoredDc), "and kept");
+        q.Set(50); q.Standby(60, true); True(q.SetAndWait(80, 2000), "set");
+        Eq((80, 60), (dev.StoredAc, dev.StoredDc), "one given just before the last set counts");
+    }
+
+    [Scenario("an update from a version without a brightness setting keeps the screen as it is, for both power sources; 80% is for a new install, or when the settings are lost")]
+    public static void UpdateKeepsBrightness()
+    {
+        Config From(string json) { string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json"); if (json != null) File.WriteAllText(f, json); return Config.Load(f); }
+        const string Old = "{ \"Version\": 2, \"Plugged\": { \"DimAfter\": 120 } }";
+        Page Start(string json, int level, Action<FakeSystem> also = null) => new(s => { s.Add("laptop", "Built-in display", new FakeBrightness(level), true); also?.Invoke(s); }, From(json));
+        (int?, int?, bool) Kept(Page p) => (p.App.Cfg.Plugged.Bright, p.App.Cfg.Battery.Bright, p.App.Cfg.KeepBright);
+
+        foreach (int level in new[] { 10, 35, 63, 100 })
+            using (var p = Start(Old, level))
+            {
+                p.Ids("Dimming");
+                p.Clock.Advance(5);
+                Eq((level, level, false), Kept(p), $"at {level}%");
+                p.Sys.Battery = true; p.Dm.Reconfigure(); p.Clock.Advance(4);
+                Eq(level, p.Sys.Desk[0].hw.Level, $"at {level}%: the same on battery");
+                Eq(0, p.Sys.Desk[0].hw.Sets.Count, $"at {level}%: never touched");
+            }
+        foreach (string lost in new[] { null, "not settings" })
+            using (var p = Start(lost, 35)) { p.Clock.Advance(5); Eq((80, 80, false), Kept(p), lost ?? "new install"); Eq(80, p.Sys.Desk[0].hw.Level, "set"); }
+
+        // energy saver has it turned down: read once that's over
+        using (var p = Start(Old, 49, s => s.Battery = s.Saver = true))
+        {
+            p.Clock.Advance(30); Eq((null, null, true), Kept(p), "energy saver on: not yet"); Eq(49, p.Sys.Desk[0].hw.Level, "left alone");
+            True(!p.Ids("Dimming").Contains("s:ac:bright"), "no slider with a guess on it");
+            p.Sys.Saver = false; p.Sys.Desk[0].hw.Level = 70; p.Sys.Click(); p.Clock.Advance(20);
+            Eq((70, 70, false), Kept(p), "energy saver off");
+        }
+        // darker than the slider goes: not raised, dimmed or not
+        using (var p = Start(Old, 5))
+        {
+            p.Clock.Advance(300); p.Sys.Click(); p.Clock.Advance(5);
+            Eq(5, p.Sys.Desk[0].hw.Level, "5% stays"); Eq((null, null, true), Kept(p), "and isn't a setting");
+            True(p.Ids("Dimming").Contains("s:ac:bright"), "with a slider to change it");
+            p.Drag("s:ac:bright", 0.5); p.Clock.Advance(15);
+            Eq(50, p.Sys.Desk[0].hw.Level, "which does"); Eq(50, p.App.Cfg.Plugged.Bright, "as chosen");
+        }
+        // still gliding back from the last run's dimming as the new version starts
+        using (var p = Start(Old, 30, s => { s.Desk[0].hw.Speed = 50; s.Desk[0].hw.Set(80); }))
+        { p.Clock.Advance(5); Eq((80, 80, false), Kept(p), "where it was going"); }
+        // a monitor and no laptop screen: nothing to read
+        using (var p = new Page(Monitor, From(Old))) { p.Clock.Advance(30); Eq(0, p.Sys.Desk[0].hw.Sets.Count, "a monitor is never set"); }
+    }
+
+    [Scenario("what Ombra keeps is encrypted for the Windows user: the settings, the brightness owed and the last version; plain ones from an older Ombra are read and encrypted at start; one changed on disk is set aside and the defaults used")]
+    public static void FilesAreSealed()
+    {
+        string dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"ombra-home-{Guid.NewGuid():N}")).FullName;
+        string F(string name) => Path.Combine(dir, name);
+        string Raw(string f) => System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(f));
+        var sys = new FakeSystem(); sys.Add("laptop", "Built-in display", new FakeBrightness(80), true);
+        try
+        {
+            var c = new Config(); c.Plugged.DimAfter = 300; c.Prefs("panel").Name = "Example Display";
+            c.Save(F("ombra.config.json"));
+            True(Shared.Vault.IsSealed(F("ombra.config.json")) && !Raw(F("ombra.config.json")).Contains("Example") && !Raw(F("ombra.config.json")).Contains("DimAfter"), "settings");
+            Eq((300.0, "Example Display"), (Config.Load(F("ombra.config.json")).Plugged.DimAfter, Config.Load(F("ombra.config.json")).Prefs("panel").Name), "read back");
+            Eq(1, Directory.GetFiles(dir).Length, "and no plain copy beside it");
+
+            Journal.File = F("restore.json");
+            Journal.Set("laptop-key", 73);
+            True(Shared.Vault.IsSealed(Journal.File) && !Raw(Journal.File).Contains("laptop-key"), "the brightness owed");
+            Eq(73, Journal.Read()["laptop-key"], "read back");
+            Ombra.Services.Updater.JustUpdated(F("last-run-version.txt"), new Version(1, 3), false);
+            True(Shared.Vault.IsSealed(F("last-run-version.txt")), "the last version");
+
+            // from an older Ombra
+            File.WriteAllText(F("ombra.config.json"), "{ \"Version\": 2, \"Fade\": \"quick\" }");
+            File.WriteAllText(F("restore.json"), "{\"laptop-key\":61}"); File.WriteAllText(F("last-run-version.txt"), "1.2");
+            Eq("quick", Config.Load(F("ombra.config.json")).Fade, "plain settings are read");
+            App.App.SealOldFiles(dir);
+            foreach (var f in Directory.GetFiles(dir)) True(Shared.Vault.IsSealed(f), Path.GetFileName(f) + " encrypted at start");
+            Eq("quick", Config.Load(F("ombra.config.json")).Fade, "the same settings"); Eq(61, Journal.Read()["laptop-key"], "the same level");
+            Eq("1.3", Ombra.Services.Updater.JustUpdated(F("last-run-version.txt"), new Version(1, 3), false), "the update is still noticed");
+
+            // the setup turns off starting with Windows in it
+            Shared.Vault.WriteText(F("ombra.config.json"), Shared.Autostart.WithSetting(Shared.Vault.ReadText(F("ombra.config.json")), false));
+            Eq((false, "quick"), (Config.Load(F("ombra.config.json")).StartWithWindows, Config.Load(F("ombra.config.json")).Fade), "the setup's choice, the rest as it was");
+
+            // changed on disk
+            var b = File.ReadAllBytes(F("ombra.config.json")); b[^20] ^= 0x55; File.WriteAllBytes(F("ombra.config.json"), b);
+            var d = Config.Load(F("ombra.config.json"));
+            Eq(("gentle", 80), (d.Fade, d.Plugged.Bright ?? 0), "defaults");
+            True(File.Exists(F("ombra.config.json.unreadable")) && !File.Exists(F("ombra.config.json")), "kept aside");
+            b = File.ReadAllBytes(F("restore.json")); b[^20] ^= 0x55; File.WriteAllBytes(F("restore.json"), b);
+            Eq(0, Journal.Entries().Count, "a damaged level is never used");
+            Journal.Set("laptop-key", 50); Eq(50, Journal.Read()["laptop-key"], "and the next one is");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Scenario("the log stays readable and leaves out who it came from: the account's folder and the computer's name, in new lines and in logs from before")]
+    public static void LogNamesNobody()
+    {
+        string dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"ombra-log-{Guid.NewGuid():N}")).FullName;
+        try
+        {
+            Log.Hide(@"C:\Users\Jo Example", "JO-LAPTOP");
+            string line = null; var sink = Log.Sink; Log.Sink = l => line = l;
+            try { Log.I("app", @"data in c:\users\jo example\AppData on Jo-Laptop"); } finally { Log.Sink = sink; }
+            True(line.EndsWith(@"data in %USERPROFILE%\AppData on <pc>"), line);
+            File.WriteAllText(Path.Combine(dir, "ombra.log.1"), "data in C:\\Users\\Jo Example\\x é\n".Replace("\\\\", "\\"));
+            Log.ScrubOld(dir);
+            Eq("data in %USERPROFILE%\\x é\n", File.ReadAllText(Path.Combine(dir, "ombra.log.1")), "an old log");
+        }
+        finally { Log.Hide(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.MachineName); Directory.Delete(dir, true); }
+    }
+
     // ---- anything, in any order ----------------------------------------------------------
 
     [Scenario("Ombra used at random (sliders, switches, the charger, the lid, a monitor coming and going, brightness keys, sleep, the lock screen, videos, pauses, on quick and gliding panels): the brightness always ends where it was last put")]
@@ -644,7 +819,7 @@ public static partial class Scenarios
                 case 4: case 5:
                     sys.Battery = !(sys.Battery == true); what = sys.Battery == true ? "unplug" : "plug in"; powerAt = clock.Now;
                     dm.Reconfigure();
-                    if (r.Next(2) == 0 && Here("laptop") && D("laptop").Probed && p.App.Cfg.Bright(sys.Battery) != null) { Wait(Any(0.05, 0.3, 0.7)); panel.Level = r.Next(10, 101); what += $", Windows sets {panel.Level}"; Wait(2.5); }
+                    if (r.Next(2) == 0 && Here("laptop") && D("laptop").Probed && p.App.Cfg.Bright(sys.Battery) != null) { Wait(Any(0.05, 0.3, 0.7)); if (r.Next(2) == 0) panel.WindowsRestores(sys.Battery == true); else panel.Level = r.Next(10, 101); what += $", Windows sets {panel.Level}"; Wait(2.5); }
                     break;
                 case 6: what = "a moment"; Wait(r.NextDouble() * 3); break;
                 case 7: what = "away"; Wait(Any(14, 16, 31, 62)); break;

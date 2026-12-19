@@ -267,11 +267,14 @@ public sealed class Dimmer
     public const double PowerSettles = 5;
 
     /// <summary>Notices the charger going in or out, and energy saver switching.</summary>
+    bool switched;
+
     void WatchPower()
     {
         var now = (sys.OnBattery, sys.EnergySaver);
         if (now == power) return;
         var was = power;
+        if (power.battery != now.OnBattery) switched = true;
         power = now; powerAt = Ui.Clock.Now;
         Log.I("power", $"{(now.OnBattery switch { true => "on battery", false => "plugged in", _ => "power source unknown" })}{(now.EnergySaver ? ", energy saver on" : "")}");
         // whoever pulled the plug is at the laptop: with the battery's shorter wait already up, it went dark in their hands
@@ -291,8 +294,55 @@ public sealed class Dimmer
     /// </summary>
     readonly Dictionary<string, (bool battery, int level)> brightFor = new();
 
+    /// <summary>The laptop screen's brightness, read once after an update from a version that had no setting for it.</summary>
+    public event Action<int> FoundBrightness;
+    /// <summary>What the laptop's screen was at when last looked at for that.</summary>
+    public int? PanelLevel { get; private set; }
+    bool looking;
+    double lookAt = double.NegativeInfinity;
+
+    /// <summary>An update changes nobody's screen: the brightness it has becomes the setting.</summary>
+    void FindBrightness(double now)
+    {
+        if (double.IsNegativeInfinity(lookAt)) lookAt = now + Shade.Glide;   // it may still be on its way back from the last run's dimming
+        if (looking || now < lookAt || sys.EnergySaver || now - powerAt < PowerSettles) return;
+        if (Displays.FirstOrDefault(d => d.Info.Internal && d.Probed && d.Shade.HasHardware) is not { } p || p.Shade.Dimmed || p.Shade.Moving || p.Shade.Normal != null) return;
+        looking = true; lookAt = now + 10;
+        p.Shade.Look(v =>
+        {
+            looking = false;
+            if (p.Shade.Dimmed || p.Shade.Moving) return;
+            PanelLevel = v;
+            // darker than the setting goes: left alone until it's brighter
+            if (v >= 2 * Profile.Step) FoundBrightness?.Invoke(v.Value);
+        });
+    }
+
+    /// <summary>
+    /// What the laptop's screen will show if the charger switches now. Windows brings its own stored level back then,
+    /// and that was the dimmed one: unplugged while dimmed to 50%, a screen meant to go to 30% jumped to 50% first.
+    /// </summary>
+    void SetStandby(Config c, double now, bool leaving = false)
+    {
+        foreach (var d in Displays)
+        {
+            if (!d.Info.Internal || !d.Probed || !d.Shade.HasHardware) continue;
+            bool known = sys.HasBattery && power.battery != null, other = power.battery == false;
+            int? level = known ? c.Bright(other) : null;
+            // unplugged while dimmed, it stays dimmed if the battery's wait is up too; plugging in wakes it
+            if (!leaving && other && level is int full && d.Stage != Stage.Awake && d.Shade.TurnedDown)
+            {
+                var p = c.Active(true);
+                double idle = now - d.LastActive;
+                if (idle >= p.DimAfter) level = Math.Min(full, p.Deep && idle >= p.DimAfter + p.DeepAfter ? p.DeepLevel : p.DimLevel);
+            }
+            d.Shade.Standby(level, other);
+        }
+    }
+
     void SetBrightness(Config c)
     {
+        if (c.KeepBright && sys.HasBattery) FindBrightness(Ui.Clock.Now);
         // nothing to switch between without a battery (an all-in-one PC's screen is left to its owner)
         if (!sys.HasBattery || c.Bright(power.battery) is not int level) { brightFor.Clear(); return; }
         var now = (battery: power.battery == true, level);
@@ -392,11 +442,15 @@ public sealed class Dimmer
             double level = hold == Hold.Preview ? previewLevel.Value
                 : stage switch { Stage.Dim => prof.DimLevel / 100.0, Stage.Deep => prof.DeepLevel / 100.0, _ => 1 };
             double dur = level < d.Shade.Target ? c.FadeOutSeconds : Config.FadeInSeconds;
+            // the charger switched: at once, as Windows does. Fading there, the two took turns
+            if (switched && d.Shade.TurnedDown && !d.Shade.Moving) dur = 0;
             d.Shade.To(level, dur);
             d.DimsIn = hold == Hold.None && stage == Stage.Awake ? Math.Max(0, prof.DimAfter - idle) : null;
             if (d.Shade.Dimmed || d.Shade.Moving || stage != Stage.Awake) next = DimPoll;
             else if (d.DimsIn is double due) next = Math.Min(next, Math.Max(DimPoll, due));
         }
+        switched = false;
+        SetStandby(c, now);
         if (paused && double.IsFinite(PausedUntil)) next = Math.Min(next, Math.Max(DimPoll, PausedUntil - now));
         if (changed) Changed?.Invoke();
         Schedule(next);
@@ -487,7 +541,7 @@ public sealed class Dimmer
     }
 
     /// <summary>Going to sleep: everything back up before the machine stops, so it never wakes up dark.</summary>
-    public void Suspending() { foreach (var d in Displays) d.Shade.RestoreNow(); Ui.Cancel(ref timer); }
+    public void Suspending() { SetStandby(cfg(), Ui.Clock.Now, leaving: true); foreach (var d in Displays) d.Shade.RestoreNow(); Ui.Cancel(ref timer); }
 
     public void Resumed() { Fresh(); Refresh(); }
 
@@ -504,6 +558,8 @@ public sealed class Dimmer
     public void Stop(bool windowsEnding = false)
     {
         Ui.Cancel(ref timer); Ui.Cancel(ref reprobe);
+        // nobody's here to wake a screen the charger would leave dimmed
+        SetStandby(cfg(), Ui.Clock.Now, leaving: true);
         foreach (var d in Displays) { try { d.Shade.Dispose(); } catch (Exception ex) { Log.E("dimmer", "restoring " + d.Info.Name, ex); } }
         Displays.Clear();
         if (!windowsEnding) Journal.DropBack();

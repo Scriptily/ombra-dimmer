@@ -31,6 +31,8 @@
     <EmbeddedResource Include="$(PayloadZip)" LogicalName="payload.zip" />
     <!-- the same sign-in task Ombra keeps in step with its setting -->
     <Compile Include="..\src\App\Autostart.cs" Link="Autostart.cs" />
+    <!-- the settings file is encrypted: the setup reads and writes one setting in it -->
+    <Compile Include="..\src\App\Vault.cs" Link="Vault.cs" />
   </ItemGroup>
 
 </Project>

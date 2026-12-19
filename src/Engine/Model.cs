@@ -34,6 +34,11 @@ public interface IBrightness
     int? Get();
     /// <summary>Sets the brightness in percent; false when the display refused. Slow: never on the UI thread.</summary>
     bool Set(int percent);
+    /// <summary>
+    /// The level Windows should bring back by itself when the charger goes in (<paramref name="battery"/> false) or
+    /// out: it keeps one for each, and setting the brightness writes both. Null: the same for both.
+    /// </summary>
+    void Standby(int? level, bool battery) { }
     /// <summary>How many steps a fade may take on this hardware (DDC/CI writes are slow and some monitors store each one).</summary>
     int MaxFadeSteps { get; }
 }

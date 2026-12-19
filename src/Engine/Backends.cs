@@ -5,7 +5,7 @@ using Ombra.Native;
 namespace Ombra.Engine;
 
 /// <summary>A laptop or tablet panel, through Windows' own brightness control (WMI root\WMI).</summary>
-public sealed class WmiPanel : IBrightness, IDisposable
+public sealed unsafe partial class WmiPanel : IBrightness, IDisposable
 {
     readonly string instance;
     nint svc;
@@ -60,7 +60,31 @@ public sealed class WmiPanel : IBrightness, IDisposable
             if (methodsPath == null) return false;
         }
         Wmi.Call(Svc(), "WmiMonitorBrightnessMethods", methodsPath, "WmiSetBrightness", ("Timeout", 0, false), ("Brightness", Math.Clamp(percent, 0, 100), true));
+        KeepStandby();   // that wrote the other power source's level too
         return true;
+    }
+
+    [LibraryImport("powrprof.dll")] private static partial uint PowerGetActiveScheme(nint root, out nint scheme);
+    [LibraryImport("powrprof.dll")] private static partial uint PowerWriteACValueIndex(nint root, nint scheme, in Guid group, in Guid setting, uint value);
+    [LibraryImport("powrprof.dll")] private static partial uint PowerWriteDCValueIndex(nint root, nint scheme, in Guid group, in Guid setting, uint value);
+    [LibraryImport("kernel32.dll")] private static partial nint LocalFree(nint p);
+    static readonly Guid Video = new("7516b95f-f776-4464-8c53-06167f40cc99"), Brightness = new("aded5e82-b909-4619-9949-f5d71dac0bcb");
+    (int level, bool battery)? standby;
+
+    public void Standby(int? level, bool battery)
+    {
+        standby = level is int v ? (Math.Clamp(v, 0, 100), battery) : null;
+        KeepStandby();
+    }
+
+    /// <summary>Only stores it: the screen doesn't change until the charger does.</summary>
+    void KeepStandby()
+    {
+        if (standby is not (int level, bool battery)) return;
+        if (PowerGetActiveScheme(0, out nint scheme) != 0) return;
+        uint e = battery ? PowerWriteDCValueIndex(0, scheme, Video, Brightness, (uint)level) : PowerWriteACValueIndex(0, scheme, Video, Brightness, (uint)level);
+        LocalFree(scheme);
+        if (e != 0) { Log.D("wmi", $"couldn't store the brightness for {(battery ? "battery" : "plugged in")} (error {e})"); standby = null; }
     }
 
     public void Dispose() { Wmi.Release(svc); svc = 0; }

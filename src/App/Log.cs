@@ -11,6 +11,9 @@ public enum LogLevel { Debug, Info, Warn, Error }
 /// Writes go through a queue to a background thread so a slow disk can never
 /// stall a frame; Error lines and crash reports are flushed synchronously so the
 /// last thing that happened before a crash is always on disk.
+///
+/// It stays readable, unlike the rest of what Ombra keeps: it's what goes into a bug report. So it leaves out who
+/// it came from: the Windows account's folder and the computer's name are replaced wherever they'd appear.
 /// </summary>
 public static class Log
 {
@@ -26,9 +29,36 @@ public static class Log
 
     public static string FilePath => path;
 
+    static (string value, string placeholder)[] hidden = Array.Empty<(string, string)>();
+
+    /// <summary>The text with what names the user or the PC replaced.</summary>
+    public static string Scrub(string s)
+    {
+        foreach (var (value, placeholder) in hidden) s = s.Replace(value, placeholder, StringComparison.OrdinalIgnoreCase);
+        return s;
+    }
+
+    /// <summary>The logs written before that was left out are put right too.</summary>
+    internal static void ScrubOld(string folder)
+    {
+        try
+        {
+            foreach (var f in Directory.GetFiles(folder, "*.log*"))
+            {
+                string was = File.ReadAllText(f), now = Scrub(was);
+                if (now != was) File.WriteAllText(f, now, new UTF8Encoding(false));
+            }
+        }
+        catch (Exception ex) { Debug.WriteLine("couldn't clean an old log: " + ex.Message); }
+    }
+
+    internal static void Hide(string home, string machine) =>
+        hidden = new[] { (home, "%USERPROFILE%"), (machine, "<pc>") }.Where(h => h.Item1?.Length >= 3).ToArray();
+
     public static void Init(string file)
     {
         path = file;
+        Hide(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.MachineName);
         writer = new Thread(Pump) { IsBackground = true, Name = "log", Priority = ThreadPriority.BelowNormal };
         writer.Start();
     }
@@ -54,7 +84,7 @@ public static class Log
     {
         if (level < MinLevel) return;
         string tag = level switch { LogLevel.Debug => "DBG", LogLevel.Info => "INF", LogLevel.Warn => "WRN", _ => "ERR" };
-        string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {tag} [{area,-10}] {msg}";
+        string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {tag} [{area,-10}] {Scrub(msg)}";
         Sink?.Invoke(line);
         if (Echo) Console.WriteLine(line);
         if (path == null) return;
@@ -65,7 +95,7 @@ public static class Log
     /// <summary>Synchronous write for crash handlers, where the writer thread may never run again.</summary>
     public static void Crash(string what, Exception ex)
     {
-        string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} ERR [crash     ] {what}: {(ex == null ? "(no exception)" : Describe(ex))}";
+        string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} ERR [crash     ] {Scrub($"{what}: {(ex == null ? "(no exception)" : Describe(ex))}")}";
         Sink?.Invoke(line);
         if (Echo) Console.WriteLine(line);
         if (path != null) { Flush(); AppendNow(line); }

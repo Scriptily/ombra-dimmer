@@ -296,6 +296,8 @@ public sealed unsafe partial class SettingsWindow
         return "wait";
     }
 
+    public void KeepBrightness(int level) { work?.Keep(level); dirty = true; }
+
     void Changed()
     {
         work.Normalize();
@@ -939,7 +941,8 @@ public sealed unsafe partial class SettingsWindow
     /// <param name="battery">which source they're for (null: both)</param>
     void Levels(Layout L, string id, Profile p, bool? battery)
     {
-        bool panel = app.Sys.HasBattery && app.Dimmer.HasPanel;
+        // right after an update the brightness is still being read: no slider with a guess on it
+        bool panel = app.Sys.HasBattery && app.Dimmer.HasPanel && (p.Bright ?? app.Dimmer.PanelLevel) != null;
         int full = panel && p.Bright is int b ? b : 100;
         // a level moved down takes the darker ones with it, and they come back as it's moved up again
         void Set(Action move)
@@ -951,7 +954,7 @@ public sealed unsafe partial class SettingsWindow
         }
         string Pct(double v) => $"{v:0}%";
         if (panel)
-            Stops(L, id + ":bright", "Brightness", "The laptop's screen while you use it", full, LevelStops, Pct, v => Set(() => p.Bright = Math.Max(2 * Profile.Step, (int)v)), (v, fin) =>
+            Stops(L, id + ":bright", "Brightness", "The laptop's screen while you use it", p.Bright ?? app.Dimmer.PanelLevel ?? full, LevelStops, Pct, v => Set(() => p.Bright = Math.Max(2 * Profile.Step, (int)v)), (v, fin) =>
             {
                 if (!fin && (battery == null || battery == (app.Sys.OnBattery == true))) app.Dimmer.TryPanel(p.Bright.Value);
             });

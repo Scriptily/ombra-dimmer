@@ -72,15 +72,27 @@ public sealed unsafe partial class App
     {
         args = Array.Empty<string>();
         Cfg = cfg; Sys = sys; Dimmer = dimmer; Updater = updater; configPath = configFile;
+        Dimmer.FoundBrightness += KeepBrightness;
     }
 
     [LibraryImport("uxtheme.dll", EntryPoint = "#135")] private static partial int SetPreferredAppMode(int mode);
     [LibraryImport("uxtheme.dll", EntryPoint = "#136")] private static partial void FlushMenuThemes();
 
+    /// <summary>What an older Ombra saved as plain text is encrypted now, not whenever it's next saved.</summary>
+    internal static void SealOldFiles(string home)
+    {
+        var files = new[] { Paths.Config, Paths.Journal, Paths.LastRun }.Select(f => Path.Combine(home, Path.GetFileName(f))).ToList();
+        try { files.AddRange(Directory.GetFiles(home, "*.broken")); } catch { }
+        int n = files.Count(Shared.Vault.SealInPlace);
+        if (n > 0) Log.I("vault", $"encrypted {n} file(s) an older Ombra saved unencrypted");
+    }
+
     public int Run()
     {
         Log.I("app", $"Ombra {Updater.Short(typeof(App).Assembly.GetName().Version)} starting ({string.Join(' ', args)}), data in {Paths.Home}");
+        Shared.Vault.Warn = m => Log.W("vault", m);
         Cfg = Config.Load(configPath);
+        SealOldFiles(Paths.Home);
         Log.I("settings", logged = Cfg.Describe());
         // what this computer is, at the top of the log, for a bug report (off the UI thread: it reads DXGI and the registry)
         ThreadPool.QueueUserWorkItem(_ => { try { Log.I("app", "\n" + SystemInfo.Describe()); } catch (Exception ex) { Log.W("app", "couldn't describe the computer: " + ex.Message); } });
@@ -107,6 +119,7 @@ public sealed unsafe partial class App
         Dimmer = new Dimmer(Sys, () => Cfg, (b, d) => new HardwareThread(b, d.Name), a => ThreadPool.QueueUserWorkItem(_ => a()));
         tray = new Tray(this, hwnd);
         Dimmer.Changed += () => { tray.Update(); settings?.Invalidate(); };
+        Dimmer.FoundBrightness += KeepBrightness;
         Dimmer.Start();
         if (Sys is DemoSystem) Dimmer.Backdate("demo-monitor", Cfg.Plugged.DimAfter + 5);
         if (Pretend) Log.I("app", "pretending: nothing on this PC's displays is changed");
@@ -223,6 +236,14 @@ public sealed unsafe partial class App
         Ui.Cancel(ref saveTimer);
         saveTimer = Ui.After(0.6, () => Cfg.Save(configPath));
         tray?.Update();
+    }
+
+    void KeepBrightness(int level)
+    {
+        Log.I("app", $"keeping the laptop screen's brightness as it was: {level}%");
+        Cfg.Keep(level);
+        settings?.KeepBrightness(level);
+        Apply(Cfg);
     }
 
     void SyncAutostart()

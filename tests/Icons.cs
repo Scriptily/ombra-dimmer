@@ -138,7 +138,7 @@ public static partial class Scenarios
         {
             var v11 = new Version(1, 1, 0, 0); var v12 = new Version(1, 2, 0, 0); var v123 = new Version(1, 2, 3, 0);
             Eq(null, Updater.JustUpdated(f, v11, false), "a first install: nothing to announce");
-            Eq("1.1", File.ReadAllText(f), "and it notes the version that ran");
+            Eq("1.1", Shared.Vault.ReadText(f), "and it notes the version that ran");
             Eq(null, Updater.JustUpdated(f, v11, false), "the same version again (a restart, a repair)");
             Eq("1.2", Updater.JustUpdated(f, v12, false), "a newer one, with no word from the setup (installed by hand)");
             Eq(null, Updater.JustUpdated(f, v12, true), "once: the next start is quiet, even if the setup's word is still there");

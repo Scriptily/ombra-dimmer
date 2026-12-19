@@ -46,7 +46,8 @@ public static partial class Journal
             try
             {
                 if (!System.IO.File.Exists(File)) return d;
-                using var doc = JsonDocument.Parse(System.IO.File.ReadAllText(File));
+                if (Shared.Vault.ReadText(File) is not { } text) return d;
+                using var doc = JsonDocument.Parse(text);
                 foreach (var p in doc.RootElement.EnumerateObject())
                     // 1.2 and older wrote the level alone
                     d[p.Name] = p.Value.ValueKind == JsonValueKind.Number ? new JournalEntry { Normal = p.Value.GetInt32() } : p.Value.Deserialize(ConfigJson.Default.JournalEntry);
@@ -106,7 +107,7 @@ public static partial class Journal
                 // all the way to the disk: it's for when the PC stops without warning
                 using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
                 {
-                    f.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(d, ConfigJson.Default.DictionaryStringJournalEntry)));
+                    f.Write(Shared.Vault.Seal(JsonSerializer.Serialize(d, ConfigJson.Default.DictionaryStringJournalEntry)));
                     f.Flush(true);
                 }
                 if (!MoveFileExW(tmp, File, REPLACE_EXISTING | WRITE_THROUGH)) System.IO.File.Move(tmp, File, true);

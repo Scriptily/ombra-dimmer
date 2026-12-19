@@ -65,6 +65,12 @@ public sealed class Config
     public Profile Plugged { get; set; } = new();
     public Profile Battery { get; set; } = new() { DimAfter = 60, DimLevel = 20, DeepAfter = 300, DeepLevel = 5 };
     public bool UseBatteryProfile { get; set; } = true;
+    /// <summary>Updated from a version without a brightness setting: the one the screen has is still to be read into it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepBright { get; set; }
+
+    /// <summary>The brightness the screen already had becomes the setting, where none has been picked yet.</summary>
+    public void Keep(int level) { Plugged.Bright ??= level; Battery.Bright ??= level; KeepBright = false; }
     /// <summary>"gentle", "quick" or "none": how dimming fades out. Waking always fades in quickly.</summary>
     public string Fade { get; set; } = "gentle";
     /// <summary>Only read from settings saved before each display had its own switch (then: "dim all of them").</summary>
@@ -127,6 +133,8 @@ public sealed class Config
                 double after = Math.Max(MinWait, p.DeepAfter - p.DimAfter), near = WaitStops.MinBy(s => Math.Abs(s - after));
                 p.DeepAfter = Math.Abs(near - after) <= after * 0.1 ? near : after;   // 10 min less 30 s is 10 min on the slider, not 9.5
             }
+            // 80% is for a new install: an update doesn't change anyone's screen
+            Plugged.Bright = Battery.Bright = null; KeepBright = true;
             Version = 3;
         }
         // "dim all displays" became a switch on each display: all of them on, as it was
@@ -150,7 +158,7 @@ public sealed class Config
         Config c = null;
         try
         {
-            if (File.Exists(path)) c = JsonSerializer.Deserialize(File.ReadAllText(path), ConfigJson.Default.Config);
+            if (Shared.Vault.ReadText(path) is { } text) c = JsonSerializer.Deserialize(text, ConfigJson.Default.Config);
         }
         catch (Exception ex)
         {
@@ -167,9 +175,7 @@ public sealed class Config
     {
         try
         {
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, ConfigJson.Default.Config));
-            File.Move(tmp, path, true);
+            Shared.Vault.WriteText(path, JsonSerializer.Serialize(this, ConfigJson.Default.Config));
         }
         catch (Exception ex) { Log.W("config", "couldn't save settings: " + ex.Message); }
     }

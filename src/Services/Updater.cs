@@ -209,8 +209,8 @@ public sealed class Updater
     public static string JustUpdated(string file, Version current, bool setupSaysUpdated)
     {
         string last = null;
-        try { if (File.Exists(file)) last = File.ReadAllText(file).Trim(); } catch { }
-        try { File.WriteAllText(file, Short(current)); } catch (Exception ex) { Log.W("update", "couldn't note this version: " + ex.Message); }
+        try { last = Shared.Vault.ReadText(file)?.Trim(); } catch { }
+        try { Shared.Vault.WriteText(file, Short(current)); } catch (Exception ex) { Log.W("update", "couldn't note this version: " + ex.Message); }
         bool newer = Version.TryParse(last, out var was) ? Three(current) > Three(was) : setupSaysUpdated;
         return newer ? Short(current) : null;
     }

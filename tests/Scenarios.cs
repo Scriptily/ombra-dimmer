@@ -553,7 +553,7 @@ public static partial class Scenarios
         Eq(false, c.Dims("tv"), "chosen: the TV stays off");
         Eq(true, c.Dims("laptop"), "a display not seen before is on");
         c.Save(f);
-        True(!File.ReadAllText(f).Contains("AllDisplays"), "the old setting is gone from the file");
+        True(!Shared.Vault.ReadText(f).Contains("AllDisplays"), "the old setting is gone from the file");
     }
 
     [Scenario("a paused full-screen video dims; a playing one keeps its display awake")]
@@ -578,10 +578,11 @@ public static partial class Scenarios
         var c = Config.Load(f);
         Eq(480.0, c.Plugged.DeepAfter, "2 min, then 8 more: 10 as before");
         Eq(600.0, c.Battery.DeepAfter, "9.5 min is 10 on the slider");
-        Eq(80, c.Plugged.Bright, "brightness");
+        Eq((null, null, true), (c.Plugged.Bright, c.Battery.Bright, c.KeepBright), "the brightness is the screen's, still to be read");
         c.Save(f);
+        Eq((null, true), (Config.Load(f).Plugged.Bright, Config.Load(f).KeepBright), "even if that's only at a later start");
         Eq(480.0, Config.Load(f).Plugged.DeepAfter, "once, not at every start");
-        True(!File.ReadAllText(f).Contains("Fullscreen"), "gone from the file");
+        True(!Shared.Vault.ReadText(f).Contains("Fullscreen"), "gone from the file");
     }
 
     [Scenario("the two waits never change each other: the deeper one counts from the first dim, however long that takes")]

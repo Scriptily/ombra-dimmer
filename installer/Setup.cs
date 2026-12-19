@@ -63,7 +63,7 @@ public static unsafe partial class Setup
 
     static void Log(string s)
     {
-        try { File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {s}\n"); } catch { }
+        try { File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {s.Replace(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "%USERPROFILE%", StringComparison.OrdinalIgnoreCase)}\n"); } catch { }
     }
 
     static string InstalledVersion()
@@ -151,13 +151,14 @@ public static unsafe partial class Setup
 
     static void MarkAutostart(bool on)
     {
-        try { File.WriteAllText(ConfigFile, Ombra.Shared.Autostart.WithSetting(File.Exists(ConfigFile) ? File.ReadAllText(ConfigFile) : "", on)); }
+        Ombra.Shared.Vault.Warn = Log;
+        try { Ombra.Shared.Vault.WriteText(ConfigFile, Ombra.Shared.Autostart.WithSetting(Ombra.Shared.Vault.ReadText(ConfigFile) ?? "", on)); }
         catch (Exception ex) { Log("couldn't record the autostart choice: " + ex.Message); }
     }
 
     static bool AutostartDisabled()
     {
-        try { return File.Exists(ConfigFile) && System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(ConfigFile), "\"StartWithWindows\"\\s*:\\s*false"); }
+        try { return Ombra.Shared.Vault.ReadText(ConfigFile) is { } text && System.Text.RegularExpressions.Regex.IsMatch(text, "\"StartWithWindows\"\\s*:\\s*false"); }
         catch { return false; }
     }
 

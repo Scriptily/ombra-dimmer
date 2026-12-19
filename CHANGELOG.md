@@ -13,7 +13,12 @@ GitHub release notes.
 
 - Settings -> Dimming has a brightness slider for a laptop's screen, one for
   plugged in and one for on battery. Ombra sets it when you plug in or unplug,
-  and when it starts. Both begin at 80%.
+  and when it starts. An update keeps the brightness you have now; a new install
+  starts at 80%.
+- Your settings, and everything else Ombra keeps except its logs, are now
+  encrypted on disk for your Windows account. Files from an older version are
+  encrypted the first time this one starts. The logs stay readable for bug
+  reports, and no longer include your Windows account's folder or your PC's name.
 
 ### Changed
 
@@ -68,6 +73,8 @@ GitHub release notes.
 - On a screen that takes a moment to change brightness, as many laptops' do,
   Ombra could read the level partway and keep it. 80% slowly slipped to 79%, and
   moving the mouse just as a screen dimmed could leave it half dimmed.
+- Unplugging a dimmed laptop could flash the plugged-in dim level before going to
+  the brightness for battery, because Windows had saved it and put it back.
 - Unplugging the charger could dim the screen right away, because the wait on
   battery is shorter and had already passed. The wait now starts over when you
   plug in or unplug.

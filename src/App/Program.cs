@@ -75,6 +75,7 @@ public static class Program
             return 0;
         }
 
+        Log.ScrubOld(Paths.Home);
         int code;
         try { code = new App(args).Run(); }
         catch (Exception ex) { Log.Crash("fatal", ex); code = 1; }

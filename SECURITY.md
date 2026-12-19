@@ -16,6 +16,9 @@ Only the latest release gets fixes.
 - It installs no input hooks. It reads Windows' last-input time and the pointer
   position, and registers for raw keyboard input only to learn that a key was
   pressed. It never reads which key.
+- Its settings and state files are encrypted with Windows' data protection
+  (DPAPI) for your account. That keeps them from other accounts, other PCs and
+  backups. A program running as you could still read them.
 - Updates come only from this repository's releases. A download runs only if
   its SHA-256 matches both the release notes and GitHub's own digest for the
   file.

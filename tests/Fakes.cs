@@ -43,7 +43,14 @@ public sealed class FakeBrightness : IBrightness
     public double Speed;
     double from;
     double Gliding() { double left = Level - from, gone = Speed * (Ui.Clock.Now - setAt); return Math.Abs(left) <= gone ? Level : from + Math.Sign(left) * gone; }
-    public FakeBrightness(int level) { Level = level; from = level; }
+    /// <summary>What Windows has stored for each power source: setting the brightness writes both.</summary>
+    public int StoredAc, StoredDc;
+    (int level, bool battery)? standby;
+    public void Standby(int? level, bool battery) { standby = level is int v ? (v, battery) : null; Store(); }
+    void Store() { if (standby is var (v, battery)) { if (battery) StoredDc = v; else StoredAc = v; } }
+    /// <summary>The charger switched, and Windows brings back what it stored.</summary>
+    public void WindowsRestores(bool battery) { int v = battery ? StoredDc : StoredAc; if (Speed > 0) from = Gliding(); setAt = Ui.Clock.Now; Level = StoredAc = StoredDc = v; Store(); }
+    public FakeBrightness(int level) { Level = StoredAc = StoredDc = level; from = level; }
     public int? Get() { Reads++; return ReadFails ? null : Speed > 0 ? (int)Math.Round(Gliding()) : Ui.Clock.Now - setAt < Lag ? was : Level; }
     public bool Set(int p)
     {
@@ -54,6 +61,7 @@ public sealed class FakeBrightness : IBrightness
         if (Speed > 0) from = Gliding();
         setAt = Ui.Clock.Now;
         Level = Steps > 0 ? p / Steps * Steps : p;
+        StoredAc = StoredDc = p; Store();
         return true;
     }
 }
@@ -78,6 +86,7 @@ public sealed class InlineQueue(IBrightness dev) : IHardwareQueue
     public void Read(Action<int?> done) { int? v = dev.Get(); Ui.Post(() => done(v)); }
     public void Set(int p, Action<bool> done = null) { bool ok = dev.Set(p); if (done != null) Ui.Post(() => done(ok)); }
     public bool SetAndWait(int p, int timeoutMs) => dev.Set(p);
+    public void Standby(int? level, bool battery) => dev.Standby(level, battery);
     public void Dispose() { }
 }
 

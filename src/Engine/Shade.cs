@@ -13,6 +13,8 @@ public interface IHardwareQueue : IDisposable
     void Set(int percent, Action<bool> done = null);
     /// <summary>Sets and waits (quitting, sleep, sign-out): true when it was set within the time.</summary>
     bool SetAndWait(int percent, int timeoutMs);
+    /// <summary>What Windows should show by itself once the charger switches (<see cref="IBrightness.Standby"/>).</summary>
+    void Standby(int? level, bool battery) { }
     /// <summary>Sets or reads still waiting to run.</summary>
     int Pending { get; }
 }
@@ -183,9 +185,24 @@ public sealed class Shade : IDisposable
     {
         if (hw != null && Normal != null) RestoreNow();   // a re-probe while turned down: put it back with the old handle first
         hw?.Dispose();
-        hw = queue; HardwareKind = queue == null ? null : kind; hwFailed = false; hwIgnored = false;
+        hw = queue; standby = null; HardwareKind = queue == null ? null : kind; hwFailed = false; hwIgnored = false;
         Changed?.Invoke(this);
     }
+
+    (int?, bool)? standby;
+    /// <summary>The level the other power source will want, so Windows goes straight to it as the charger switches.</summary>
+    public void Standby(int? level, bool battery)
+    {
+        if (hw == null || standby == (level, battery)) return;
+        standby = (level, battery);
+        hw.Standby(level, battery);
+    }
+
+    /// <summary>What the display is at now.</summary>
+    public void Look(Action<int?> done) => hw?.Read(done);
+
+    /// <summary>Its own brightness is turned down, rather than covered.</summary>
+    public bool TurnedDown => viaHardware && Dimmed;
 
     public bool Moving => animTimer != 0 || reading;
     public bool HasHardware => hw != null;
@@ -276,7 +293,7 @@ public sealed class Shade : IDisposable
     void StartFade(double to, double seconds)
     {
         Target = to; goal = Share(to);
-        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds); settled = -1; fadeSteps = 0; lastLook = -1; looks = 0;
+        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Level == goal ? 0 : Math.Max(0, seconds); settled = -1; fadeSteps = 0; lastLook = -1; looks = 0;
         Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
         if (animTimer == 0) Animate(); else { Ui.Cancel(ref animTimer); Animate(); }
     }
@@ -346,7 +363,8 @@ public sealed class Shade : IDisposable
 
     void Confirm(IHardwareQueue q, int n, bool again)
     {
-        confirmTimer = Ui.After(ConfirmAfter, () =>
+        // the charger woke it: Windows may have put its own level over this one, and half a second of that shows
+        confirmTimer = Ui.After(!again && PowerJustChanged() ? 0.2 : ConfirmAfter, () =>
         {
             confirmTimer = 0;
             if (Target < 1 || hw != q) return;   // dimming again already, or the display was looked at anew
