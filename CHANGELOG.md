@@ -9,6 +9,31 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- Without a graphics card to draw with (a virtual machine, a missing driver),
+  each frame of Settings takes half to a quarter of the time, so scrolling is
+  smoother there. Nothing looks different.
+- Scrolling in Settings no longer waits on a second, faster screen. Next to a
+  144 Hz TV, a 120 Hz laptop could miss every other refresh.
+- The log now says when the charger or energy saver switches, when a display is
+  slow to answer, and how smoothly Settings drew. A bug report about any of
+  these has something to go on.
+
+### Fixed
+
+- If the PC crashed or lost power within seconds of a display waking up, the
+  display could start up at its dimmed brightness and stay there. Windows
+  hadn't saved the restored brightness yet, and Ombra had already forgotten
+  it. Ombra now remembers it for two more minutes, and puts it back at the next
+  start if Windows lost it.
+- When energy saver lowered the brightness of a display that was already
+  dimmed, Ombra took the lower level for your own choice and kept it. The
+  display now stays dimmed and comes back to the brightness it had.
+- Unplugging the charger could dim the screen right away, because the wait on
+  battery is shorter and had already passed. The wait now starts over when you
+  plug in or unplug.
+
 ## [1.2] - 2026-12-14
 
 ### Added

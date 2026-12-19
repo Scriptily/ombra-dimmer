@@ -10,8 +10,8 @@ Everything Ombra keeps is in `%LOCALAPPDATA%\Ombra`:
 | File | What's in it |
 |---|---|
 | `ombra.config.json` | your settings, and for each display its name and how to dim it |
-| `ombra.log` | what Ombra did (displays found, when they dimmed and woke), and at the top of each run what the computer is: Windows version, maker and model, processor, memory, graphics, drives, screens and power. Nothing in it names you. It's there for a bug report you choose to send |
-| `restore.json` | while a display is dimmed through its own brightness control: the level to put back |
+| `ombra.log` | what Ombra did (displays found, when they dimmed and woke, when the charger or energy saver switched), and at the top of each run what the computer is: Windows version, maker and model, processor, memory, graphics, drives, screens and power. Nothing in it names you. It's there for a bug report you choose to send |
+| `restore.json` | while a display is dimmed through its own brightness control, and for two minutes after: the level to put back |
 
 To tell which display you're using, Ombra reads how long ago there was any
 input, where the pointer is, and which display holds the focused window. For
