@@ -305,13 +305,13 @@ public static partial class Scenarios
     {
         public readonly FakeSystem Sys = new(); public readonly App.App App; public readonly Dimmer Dm; public readonly SettingsWindow Win; public readonly FakeClock Clock;
         readonly Offscreen off = new(880, 660);
-        public Page(Action<FakeSystem> arrange, Config cfg = null)
+        public Page(Action<FakeSystem> arrange, Config cfg = null, Func<IBrightness, IHardwareQueue> queue = null)
         {
             Ui.Reset(); Ui.Clock = Clock = new FakeClock();
             Journal.File = Path.Combine(Path.GetTempPath(), $"ombra-test-{Guid.NewGuid():N}.json");
             arrange(Sys);
             App.App app = null;
-            Dm = new Dimmer(Sys, () => app.Cfg, (b, d) => new InlineQueue(b), a => a());
+            Dm = new Dimmer(Sys, () => app.Cfg, (b, d) => queue?.Invoke(b) ?? new InlineQueue(b), a => a());
             App = app = new App.App(cfg ?? new Config(), Sys, Dm, new Ombra.Services.Updater(Clock), Path.Combine(Path.GetTempPath(), $"ombra-test-{Guid.NewGuid():N}.json"));
             Dm.Start(); Clock.Advance(1);
             Win = new SettingsWindow(app); Win.OpenForTest();
@@ -375,6 +375,7 @@ public static partial class Scenarios
         p.Ids("Dimming");
         Eq((80, 80), (Ac().Bright ?? 0, p.App.Cfg.Battery.Bright ?? 0), "80% for both at first");
         Eq(80, p.Sys.Desk[0].hw.Level, "and that's what the screen has");
+        Eq((false, false), (Ac().Deep, p.App.Cfg.Battery.Deep), "dimming further: never, until a wait is picked");
         p.Drag("s:ac:bright", 0.6);
         Eq((60, 30, 10), Now(), "brightness alone");
         Eq(60, p.Sys.Desk[0].hw.Level, "seen at once");
@@ -382,6 +383,7 @@ public static partial class Scenarios
         Eq(40, p.App.Cfg.Battery.Bright, "on battery"); Eq(60, p.Sys.Desk[0].hw.Level, "not on battery now: the screen stays");
         p.Drag("s:ac:level", 1.0);
         Eq((60, 55, 10), Now(), "Dim to stops below the brightness");
+        p.Drag("s:ac:deepafter", 0.6);
         p.Drag("s:ac:deeplevel", 1.0);
         Eq((60, 55, 50), Now(), "Dim further to stops below Dim to");
         p.Drag("s:ac:level", 0.3);
@@ -392,7 +394,7 @@ public static partial class Scenarios
         p.Drag("s:ac:bright", 0.5, 0.15, 0.05, 0.7);
         Eq((70, 30, 10), Now(), "down and up again in one go: the others are where they were");
         p.Drag("s:ac:after", 1.0);
-        Eq((7200.0, 600.0), (Ac().DimAfter, Ac().DeepAfter), "Dim after alone");
+        Eq((7200.0, 900.0), (Ac().DimAfter, Ac().DeepAfter), "Dim after alone");
         p.Drag("s:ac:deepafter", 0.0);
         Eq((7200.0, 15.0, true), (Ac().DimAfter, Ac().DeepAfter, Ac().Deep), "Dim further after, with Dim after at its longest");
         p.Drag("s:ac:deepafter", 1.0);
@@ -400,6 +402,13 @@ public static partial class Scenarios
         True(p.Win.UxForTest.Zones.First(z => z.Id == "s:ac:deeplevel").Drag == null, "and its level is out of use");
         p.Drag("s:ac:deepafter", 0.5);
         Eq(true, Ac().Deep, "on again");
+        // let go without a release: another window took the mouse
+        var z = p.Win.UxForTest.Zones.First(q => q.Id == "s:ac:bright");
+        z.Drag(z.Box.X + z.Box.W * 0.9f, z.Box.CY, false);
+        p.Clock.Advance(0.1);
+        Eq(90, p.Sys.Desk[0].hw.Level, "follows the drag");
+        p.Draw(2); p.Clock.Advance(1);
+        Eq(90, Ac().Bright, "and the setting is where the drag got to");
     }
 
     [Scenario("energy saver lowering a dimmed display isn't taken for someone's wish: it stays dimmed and comes back to its own brightness (the scaled-down level was kept as the new one)")]
@@ -463,5 +472,219 @@ public static partial class Scenarios
         public int MaxFadeSteps => 40;
         public int? Get() => Level;
         public bool Set(int p) { gate.Wait(); Level = p; return true; }
+    }
+
+    // ---- panels that glide ---------------------------------------------------------------
+
+    [Scenario("a panel that glides to a new level, saying where it is on the way, keeps its brightness for good: woken at any moment of a dim, dimmed again at any moment of waking (80 became 79; a half-dimmed level was kept)")]
+    public static void GlidingPanelKeepsItsLevel()
+    {
+        foreach (double speed in new[] { 30.0, 80, 250 })
+            foreach (string fade in new[] { "none", "quick", "gentle" })
+            {
+                var r = Desk(s => s.Add("laptop", "Built-in display", new FakeBrightness(80) { Speed = speed }, true), c => c.Fade = fade);
+                foreach (double at in new[] { 0.02, 0.1, 0.3, 0.45, 0.55, 0.8, 1.1, 1.6, 2.2, 2.6, 3.1, 4.5, 9 })
+                {
+                    string when = $"{speed}%/s, fade {fade}, {at} s";
+                    r.Dm.DimNow(); r.Wait(1.6);   // past the moment the hand leaves the mouse
+                    r.Sys.Click(); r.Wait(at);    // then dimmed again that long into waking
+                    r.Dm.DimNow(); r.Wait(1.6);
+                    r.Sys.Click(); r.Wait(6);
+                    Eq(80, r.Hw("laptop").Level, when + " into waking");
+                    Eq(null, r["laptop"].Shade.Normal, when + " into waking: confirmed");
+                    r.Wait(120 - 6 + at);         // and woken that long into a dim
+                    r.Sys.Click(); r.Wait(6);
+                    Eq(80, r.Hw("laptop").Level, when + " into dimming");
+                    Eq("brightness", r["laptop"].Shade.UsesHardware ? "brightness" : "overlay", when + ": still by its own brightness");
+                }
+                // left alone, it stays dimmed
+                r.Wait(140);
+                Eq(Stage.Dim, r["laptop"].Stage, $"{speed}%/s, fade {fade}: still dimmed"); Eq(30, r.Hw("laptop").Level, "at its level");
+            }
+    }
+
+    [Scenario("the brightness slider moved quickly on a gliding panel, then dimmed at once: it ends at the last choice, and comes back to it")]
+    public static void QuickChoicesOnAGlidingPanel()
+    {
+        var r = Desk(s => s.Add("laptop", "Built-in display", new FakeBrightness(80) { Speed = 80 }, true), Levels);
+        r.Wait(3);
+        foreach (int last in new[] { 70, 50, 85 })
+        {
+            foreach (int v in new[] { 30, 95, 20, last }) { r.Dm.TryPanel(v); r.Wait(0.13); }
+            r.Cfg.Plugged.Bright = last; r.Dm.Reconfigure(); r.Wait(0.05);
+            r.Dm.DimNow(); r.Wait(4);
+            r.Sys.Click(); r.Wait(4);
+            Eq(last, r.Hw("laptop").Level, $"back to {last}");
+        }
+        // a level chosen just as the panel passes it on the way to another
+        foreach (int pass in new[] { 70, 55, 40 })
+        {
+            r.Dm.TryPanel(90); r.Wait(3);
+            r.Dm.TryPanel(20);
+            for (int i = 0; i < 200 && r.Hw("laptop").Get() != pass; i++) r.Wait(0.005);
+            Eq(pass, r.Hw("laptop").Get(), "passing it");
+            r.Dm.TryPanel(pass); r.Wait(3);
+            Eq(pass, r.Hw("laptop").Level, $"{pass}, chosen on the way past it");
+        }
+    }
+
+    [Scenario("Windows bringing its own brightness back as the charger switches is put right within half a second")]
+    public static void WindowsLevelBarelyShows()
+    {
+        var r = Desk(null, Levels);
+        Charger(r, true); r.Wait(0.1);
+        r.Hw("laptop").Level = 90; r.Wait(0.4);
+        Eq(50, r.Hw("laptop").Level, "half a second after");
+        r.Hw("laptop").Level = 90; r.Wait(1.6);
+        Eq(50, r.Hw("laptop").Level, "and again, if it does it again");
+        // when it's the charger that woke the screen, it can come just after the way back up
+        foreach (double late in new[] { 0.2, 0.5, 0.85, 1.2 })
+            foreach (int windows in new[] { 70, 89 })
+            {
+                r = Desk(s => { s.Add("laptop", "Built-in display", new FakeBrightness(50), true); s.Battery = true; }, Levels);
+                r.Wait(70);
+                Charger(r, false); r.Wait(late);
+                r.Hw("laptop").Level = windows; r.Wait(3);
+                Eq(90, r.Hw("laptop").Level, $"plugged in while dimmed, Windows setting {windows}% {late} s after");
+            }
+    }
+
+    // ---- anything, in any order ----------------------------------------------------------
+
+    [Scenario("Ombra used at random (sliders, switches, the charger, the lid, a monitor coming and going, brightness keys, sleep, the lock screen, videos, pauses, on quick and gliding panels): the brightness always ends where it was last put")]
+    public static void RandomUse1() => RandomUse(0);
+    [Scenario("Ombra used at random, more of it: the brightness always ends where it was last put")]
+    public static void RandomUse2() => RandomUse(1);
+    [Scenario("Ombra used at random, more still: the brightness always ends where it was last put")]
+    public static void RandomUse3() => RandomUse(2);
+    [Scenario("Ombra used at random, and some more: the brightness always ends where it was last put")]
+    public static void RandomUse4() => RandomUse(3);
+
+    static void RandomUse(int quarter)
+    {
+        // OMBRA_RANDOM=400-800 for others than the suite's own
+        var range = (Environment.GetEnvironmentVariable("OMBRA_RANDOM") is { Length: > 0 } e ? e : "0-48").Split('-').Select(int.Parse).ToArray();
+        for (int seed = range[0] + quarter; seed < range[1]; seed += 4)
+        {
+            var did = new List<string>();
+            try { RandomSession(new Random(seed), did); }
+            catch (Exception ex) { throw new Exception($"seed {seed}, after {string.Join(" | ", did.TakeLast(14))}: {ex.Message}" + (ex.GetType() == typeof(Exception) ? "" : "\n" + ex.StackTrace)); }
+        }
+    }
+
+    static void RandomSession(Random r, List<string> did)
+    {
+        double Any(params double[] of) => of[r.Next(of.Length)];
+        var panel = new FakeBrightness(60) { Speed = Any(0, 80, 250), Lag = 0 };
+        var ext = new FakeBrightness(70) { Kind = "DDC/CI", MaxFadeSteps = 6, Speed = Any(0, 80) };
+        double late = Any(0, 0, 0.15);
+        bool starts = r.Next(2) == 0;
+        var cfg = new Config { Fade = new[] { "none", "quick", "gentle" }[r.Next(3)] };
+        cfg.Plugged.DimAfter = Any(15, 30, 60); cfg.Battery.DimAfter = 15;
+        using var p = new Page(s => { s.Add("laptop", "Built-in display", panel, true); s.Add("monitor", "Monitor", ext); s.Add("tv", "TV", null); s.Battery = starts; }, cfg, b => late > 0 ? new LateQueue(b, late) : new InlineQueue(b));
+        var sys = p.Sys; var dm = p.Dm; var clock = p.Clock;
+        var laptop = sys.Desk[0]; var monitor = sys.Desk[1];
+        int own = 60, mine = 70; (bool, int)? last = null; double powerAt = -100;
+        bool Here(string k) => dm.Displays.Any(d => d.Info.Key == k);
+        DisplayState D(string k) => dm.Displays.First(d => d.Info.Key == k);
+        // what the laptop's brightness should be: the last level chosen for the power source, or set by hand since
+        void Chosen()
+        {
+            if (!Here("laptop")) return;
+            if (p.App.Cfg.Bright(sys.Battery) is not int level) { last = null; return; }
+            if (last != (sys.Battery == true, level)) { own = level; last = (sys.Battery == true, level); }
+        }
+        void Wait(double s) { clock.Advance(s, s > 8 ? 0.05 : 0.01); }
+        void Settled(string when)
+        {
+            if (dm.Paused) dm.Resume();
+            if (dm.Locked) dm.SessionUnlocked();
+            Wait(5);   // a preview runs out
+            foreach (var d in sys.Desk.ToList()) { sys.MoveTo(d.info.Bounds.Left + 300, 300); Wait(1.1); sys.MoveTo(d.info.Bounds.Left + 500, 500); Wait(1.1); }   // looked at once a second
+            Wait(4);
+            foreach (var d in dm.Displays)
+            {
+                Eq(Stage.Awake, d.Stage, $"{when}: {d.Info.Key}");
+                Eq(1.0, d.Shade.Level, $"{when}: {d.Info.Key} shown in full");
+                Eq(null, d.Shade.Normal, $"{when}: {d.Info.Key} confirmed");
+            }
+            foreach (var (k, o) in sys.Overlays) if (!o.Disposed) True(o.Darkness < 0.001, $"{when}: {k}'s overlay is clear");
+            Eq(own, panel.Level, $"{when}: the laptop's brightness"); Eq(mine, ext.Level, $"{when}: the monitor's");
+            foreach (var q in new[] { p.App.Cfg.Plugged, p.App.Cfg.Battery })
+                True(q.DeepLevel < q.DimLevel && (q.Bright ?? 100) >= 10, $"{when}: levels in order ({q.Bright}, {q.DimLevel}, {q.DeepLevel})");
+        }
+        clock.Advance(2); Chosen(); did.Add($"start on {(starts ? "battery" : "power")}, panel {panel.Speed}%/s, reads {late} s");
+        Settled("at start");
+        for (int step = 0; step < 30; step++)
+        {
+            string what;
+            switch (r.Next(15))
+            {
+                case 0: case 1:
+                {
+                    p.Ids("Dimming");
+                    var ids = p.Win.UxForTest.Zones.Where(z => z.Id.StartsWith("s:") && z.Drag != null).Select(z => z.Id).ToList();
+                    string id = ids[r.Next(ids.Count)];
+                    var to = Enumerable.Range(0, r.Next(1, 5)).Select(_ => r.NextDouble()).ToArray();
+                    what = $"drag {id} {string.Join(",", to.Select(t => t.ToString("0.00")))}";
+                    p.Drag(id, to);
+                    bool battery = sys.Battery == true;
+                    if (Here("laptop") && (id == "s:ac:bright" && (!battery || !p.App.Cfg.UseBatteryProfile) || id == "s:dc:bright" && battery)) own = p.App.Cfg.Bright(battery).Value;
+                    break;
+                }
+                case 2: case 3:
+                {
+                    p.Ids(new[] { "Home", "Dimming", "Displays" }[r.Next(3)]);
+                    var ids = p.Win.UxForTest.Zones.Where(z => z.Click != null && (z.Id is "t:batt" or "t:together" or "t:video" or "dimnow" or "pause" || z.Id.StartsWith("t:d") || z.Id.StartsWith("seg:") || z.Id.StartsWith("b:p") || z.Id.StartsWith("ch:") || (z.Id.StartsWith("choice:") && z.Id != "choice:away"))).Select(z => z.Id).ToList();
+                    if (ids.Count == 0) continue;
+                    string id = ids[r.Next(ids.Count)]; what = "click " + id;
+                    p.Click(id);
+                    break;
+                }
+                case 4: case 5:
+                    sys.Battery = !(sys.Battery == true); what = sys.Battery == true ? "unplug" : "plug in"; powerAt = clock.Now;
+                    dm.Reconfigure();
+                    if (r.Next(2) == 0 && Here("laptop") && D("laptop").Probed && p.App.Cfg.Bright(sys.Battery) != null) { Wait(Any(0.05, 0.3, 0.7)); panel.Level = r.Next(10, 101); what += $", Windows sets {panel.Level}"; Wait(2.5); }
+                    break;
+                case 6: what = "a moment"; Wait(r.NextDouble() * 3); break;
+                case 7: what = "away"; Wait(Any(14, 16, 31, 62)); break;
+                case 8:
+                {
+                    if (!Here("laptop") || clock.Now - powerAt < 6) continue;
+                    var before = D("laptop").Stage; Wait(3.5);
+                    if (D("laptop").Stage != before || D("laptop").Shade.Moving || dm.Previewing) { what = "waited"; break; }
+                    int to = r.Next(5, 101); if (Math.Abs(to - panel.Level) < 8) to = panel.Level > 50 ? panel.Level - 20 : panel.Level + 20;
+                    what = $"brightness keys to {to} ({before})"; panel.Level = own = to; Wait(5);
+                    break;
+                }
+                case 9: what = "lock"; dm.SessionLocked(); Wait(Any(0.1, 2, 40)); dm.SessionUnlocked(); break;
+                case 10:
+                    what = "sleep"; dm.Suspending(); Wait(0.2);
+                    if (r.Next(2) == 0) { sys.Battery = !(sys.Battery == true); powerAt = clock.Now; what += ", the charger switched meanwhile"; }
+                    dm.Resumed();
+                    break;
+                case 11:
+                {
+                    var which = r.Next(2) == 0 ? laptop : monitor; string k = which.info.Key;
+                    if (sys.Desk.Count > 1 && sys.Desk.Any(d => d.info.Key == k)) { what = k + " gone"; sys.Desk.RemoveAll(d => d.info.Key == k); }
+                    else if (sys.Desk.All(d => d.info.Key != k)) { what = k + " back"; sys.Desk.Add(which); }
+                    else continue;
+                    dm.Refresh(); Wait(0.5);
+                    break;
+                }
+                case 12:
+                    sys.Video = !sys.Video; what = sys.Video ? "video" : "video over";
+                    sys.Fullscreen.Clear(); if (sys.Video && r.Next(2) == 0) sys.Fullscreen.Add(sys.Desk[r.Next(sys.Desk.Count)].info.Monitor);
+                    sys.Fg = sys.Desk[r.Next(sys.Desk.Count)].info.Monitor;
+                    break;
+                case 13: what = "dim now"; dm.DimNow(); Wait(r.NextDouble() * 4); break;
+                default: what = "mouse"; var at = sys.Desk[r.Next(sys.Desk.Count)].info.Bounds; sys.MoveTo(at.Left + r.Next(1900), r.Next(1000)); Wait(r.NextDouble()); break;
+            }
+            did.Add(what);
+            Wait(0.5); Chosen();
+            if (r.Next(4) == 0) { Settled(what); did.Add("(checked)"); }
+        }
+        Settled("at the end");
+        Wait(70); dm.Stop(); Eq(own, panel.Level, "after quitting, dimmed or not"); Eq(mine, ext.Level, "the monitor after quitting");
     }
 }

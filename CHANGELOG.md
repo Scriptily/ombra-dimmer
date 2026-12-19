@@ -25,12 +25,16 @@ GitHub release notes.
   below the other, so there's no switching between them.
 - "Dim further after" counts from the moment a display dims, so changing one
   wait never changes the other. Your settings are converted. Its last stop is
-  Never, which replaces the on/off switch.
+  Never, which replaces the on/off switch and is where it starts on a new
+  install.
 - Plugging in the charger wakes a dimmed laptop screen, even while you work on
   another display.
 - "Each display on its own" is now "Keep all displays awake together", and
   works the other way around: off, a display you aren't using dims while you
-  work on another.
+  work on another. On, a video playing on one display keeps the others awake
+  too.
+- Dragging a dim level no longer dims your displays to show it. Preview, in
+  Settings -> Displays, still does.
 - Settings only shows what applies to your PC. One without a battery has no
   battery settings, and one with a single display has no settings about the
   others.
@@ -40,9 +44,10 @@ GitHub release notes.
 - Settings scrolls evenly on a screen next to a faster one. On a 120 Hz laptop
   beside a 144 Hz TV, frames came 7 and 13 ms apart by turns; they now come
   with each of the laptop's own refreshes. The setup wizard does the same.
-- The log now says when the charger or energy saver switches, when a display is
-  slow to answer, and how smoothly Settings drew. A bug report about any of
-  these has something to go on.
+- The log now has your settings when they change, when the charger or energy
+  saver switches, when a video holds a display awake, when a display is slow to
+  answer, and how smoothly Settings drew. A bug report about any of these has
+  something to go on.
 
 ### Removed
 
@@ -60,6 +65,9 @@ GitHub release notes.
 - When energy saver lowered the brightness of a display that was already
   dimmed, Ombra took the lower level for your own choice and kept it. The
   display now stays dimmed and comes back to the brightness it had.
+- On a screen that takes a moment to change brightness, as many laptops' do,
+  Ombra could read the level partway and keep it. 80% slowly slipped to 79%, and
+  moving the mouse just as a screen dimmed could leave it half dimmed.
 - Unplugging the charger could dim the screen right away, because the wait on
   battery is shorter and had already passed. The wait now starts over when you
   plug in or unplug.

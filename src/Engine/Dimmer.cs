@@ -352,6 +352,8 @@ public sealed class Dimmer
             if (fullscreen.Count > 0) video.UnionWith(fullscreen);
             else if (OnMonitor(sys.ForegroundMonitor).FirstOrDefault() is { } fgd) video.Add(fgd.Info.Monitor);
             else foreach (var d in Displays) video.Add(d.Info.Monitor);
+            // kept awake together: watching one counts as using it, as typing on it does
+            if (!c.EachDisplayOnItsOwn) foreach (var d in Displays) video.Add(d.Info.Monitor);
         }
         bool paused = Paused;
         if (!paused && PausedUntil != double.NegativeInfinity) Resume();   // a timed pause ran out
@@ -360,7 +362,7 @@ public sealed class Dimmer
         foreach (var d in Displays)
         {
             Hold hold = Hold.None;
-            if (previewLevel != null && (previewKey == null || previewKey == d.Info.Key) && (previewKey != null || c.Dims(d.Info.Key))) hold = Hold.Preview;
+            if (previewLevel != null && previewKey == d.Info.Key) hold = Hold.Preview;
             else if (!c.Dims(d.Info.Key)) hold = Hold.Off;
             else if (Locked) hold = Hold.Locked;
             else if (paused) hold = Hold.Paused;
@@ -380,11 +382,16 @@ public sealed class Dimmer
                 Log.I("dimmer", $"{d.Info.Name}: {d.Stage} -> {stage}{(hold != Hold.None ? $" ({hold})" : stage == Stage.Awake ? "" : $" after {idle:0}s")}");
                 changed = true;
             }
-            if (hold != d.Hold) changed = true;
+            if (hold != d.Hold)
+            {
+                changed = true;
+                if (hold == Hold.Video) Log.I("dimmer", $"{d.Info.Name}: awake for a video or game");
+                else if (d.Hold == Hold.Video) Log.I("dimmer", $"{d.Info.Name}: the video or game is over{(hold == Hold.None ? "" : $" ({hold})")}");
+            }
             d.Stage = stage; d.Hold = hold;
             double level = hold == Hold.Preview ? previewLevel.Value
                 : stage switch { Stage.Dim => prof.DimLevel / 100.0, Stage.Deep => prof.DeepLevel / 100.0, _ => 1 };
-            double dur = hold == Hold.Preview && !(previewGentle && level < d.Shade.Target) ? 0.12 : level < d.Shade.Target ? c.FadeOutSeconds : Config.FadeInSeconds;
+            double dur = level < d.Shade.Target ? c.FadeOutSeconds : Config.FadeInSeconds;
             d.Shade.To(level, dur);
             d.DimsIn = hold == Hold.None && stage == Stage.Awake ? Math.Max(0, prof.DimAfter - idle) : null;
             if (d.Shade.Dimmed || d.Shade.Moving || stage != Stage.Awake) next = DimPoll;
@@ -446,14 +453,12 @@ public sealed class Dimmer
         Changed?.Invoke();
     }
 
-    /// <summary>Shows a level on the displays while a setting is being dragged (one display, or all Ombra dims).</summary>
-    /// <param name="gentle">fade down at the user's fade setting (a display's Preview button), not at once (a dragged slider)</param>
-    public void Preview(double level, string key = null, bool gentle = false)
+    /// <summary>Shows a level on one display for a moment (its Preview button), fading down the way dimming will.</summary>
+    public void Preview(double level, string key)
     {
-        if (gentle || previewLevel == null) Log.I("dimmer", $"preview at {level * 100:0}% on {(key == null ? "every display Ombra dims" : Displays.FirstOrDefault(d => d.Info.Key == key)?.Info.Name ?? key)}");
-        previewLevel = Math.Clamp(level, 0, 1); previewKey = key; previewGentle = gentle; Schedule(0);
+        Log.I("dimmer", $"preview at {level * 100:0}% on {Displays.FirstOrDefault(d => d.Info.Key == key)?.Info.Name ?? key}");
+        previewLevel = Math.Clamp(level, 0, 1); previewKey = key; Schedule(0);
     }
-    bool previewGentle;
 
     public void EndPreview()
     {

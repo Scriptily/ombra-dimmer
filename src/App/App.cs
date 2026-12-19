@@ -40,6 +40,7 @@ public sealed unsafe partial class App
     bool quitting;
     uint taskbarCreated;
     long saveTimer, displayTimer, displayTimer2;
+    string logged;
 
     [StructLayout(LayoutKind.Sequential)]
     struct DEV_BROADCAST_DEVICEINTERFACE { public uint dbcc_size, dbcc_devicetype, dbcc_reserved; public Guid dbcc_classguid; public char dbcc_name; }
@@ -80,6 +81,7 @@ public sealed unsafe partial class App
     {
         Log.I("app", $"Ombra {Updater.Short(typeof(App).Assembly.GetName().Version)} starting ({string.Join(' ', args)}), data in {Paths.Home}");
         Cfg = Config.Load(configPath);
+        Log.I("settings", logged = Cfg.Describe());
         // what this computer is, at the top of the log, for a bug report (off the UI thread: it reads DXGI and the registry)
         ThreadPool.QueueUserWorkItem(_ => { try { Log.I("app", "\n" + SystemInfo.Describe()); } catch (Exception ex) { Log.W("app", "couldn't describe the computer: " + ex.Message); } });
         // the tray menu follows Windows' dark mode
@@ -215,6 +217,7 @@ public sealed unsafe partial class App
     {
         bool autostart = c.StartWithWindows != Cfg.StartWithWindows;
         Cfg = c;
+        if (c.Describe() is var now && now != logged) Log.I("settings", logged = now);
         Dimmer.Reconfigure();
         if (autostart) SyncAutostart();
         Ui.Cancel(ref saveTimer);

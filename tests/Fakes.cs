@@ -39,14 +39,19 @@ public sealed class FakeBrightness : IBrightness
     public int Steps;
     /// <summary>The monitor accepts every write and changes nothing.</summary>
     public bool IgnoresWrites;
-    public FakeBrightness(int level) { Level = level; }
-    public int? Get() { Reads++; return ReadFails ? null : Ui.Clock.Now - setAt < Lag ? was : Level; }
+    /// <summary>Percent a second the panel glides at to a new level, reporting where it is on the way (0: at once).</summary>
+    public double Speed;
+    double from;
+    double Gliding() { double left = Level - from, gone = Speed * (Ui.Clock.Now - setAt); return Math.Abs(left) <= gone ? Level : from + Math.Sign(left) * gone; }
+    public FakeBrightness(int level) { Level = level; from = level; }
+    public int? Get() { Reads++; return ReadFails ? null : Speed > 0 ? (int)Math.Round(Gliding()) : Ui.Clock.Now - setAt < Lag ? was : Level; }
     public bool Set(int p)
     {
         if (SetFails) return false;
         Sets.Add(p);
         if (IgnoresWrites) return true;
         if (Ui.Clock.Now - setAt >= Lag) was = Level;
+        if (Speed > 0) from = Gliding();
         setAt = Ui.Clock.Now;
         Level = Steps > 0 ? p / Steps * Steps : p;
         return true;

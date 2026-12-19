@@ -298,7 +298,7 @@ public static partial class Scenarios
             // Dim now, then a preview from the Displays page, then quitting
             at("dim now"); dm.DimNow(); Run(3); WakeAll(); AllBack("after Dim now");
             at("preview");
-            previewing = true; dm.Preview(0.6, "tv", true); Run(3); dm.EndPreview(); Run(2); previewing = false;
+            previewing = true; dm.Preview(0.6, "tv"); Run(3); dm.EndPreview(); Run(2); previewing = false;
             AllBack("after a preview");
             at("dimmed, then quit");
             Run(Active().DimAfter + 2 + cfg.FadeOutSeconds, 0.25);

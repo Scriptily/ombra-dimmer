@@ -42,6 +42,7 @@ public sealed class Shade : IDisposable
     public bool UsesHardware => hw != null && !ForceOverlay && !hwFailed && !hwIgnored;
     /// <summary>What the display reported once a dim settled: panels with coarse steps round what's written (24 becomes 20).</summary>
     int settled = -1;
+    int lastLook = -1, looks;
     int readToken;
     long readTimer;
     /// <summary>Waking waits this long at most for the display's current level before coming back anyway.</summary>
@@ -99,8 +100,8 @@ public sealed class Shade : IDisposable
     /// <summary>The charger or energy saver switched a moment ago: Windows changes the brightness by itself then.</summary>
     public Func<bool> PowerJustChanged = () => false;
     public Func<bool> EnergySaver = () => false;
-    /// <summary>How long after setting a brightness for the charger going in or out it's looked at again.</summary>
-    public const double ChosenCheck = 2.0;
+    /// <summary>How long after setting a brightness for the charger going in or out it's looked at again: soon, so Windows' own barely shows.</summary>
+    static readonly double[] ChosenChecks = { 0.4, 1, 2 };
 
     /// <summary>
     /// The display's own brightness from now on: set at once while it's awake, and what a dimmed one comes back to.
@@ -133,25 +134,49 @@ public sealed class Shade : IDisposable
         {
             if (hw != q || token != chosenToken) return;   // a newer choice
             if (Normal != null || reading) { SetNormal(level, mayRaise); return; }   // it started dimming meanwhile
-            if (now != level && (mayRaise || now is not int at || at > level)) q.Set(level);
-            // Windows brings back a level of its own as the charger switches, sometimes after this one
-            chosenTimer = Ui.After(ChosenCheck, () =>
+            // already there? Not if it's only passing on its way to another level it was given
+            bool there = now == level && (ours == null || ours == level);
+            if (!there && (mayRaise || now is not int at || at > level)) { Own(level); q.Set(level); }
+            CheckChosen(q, level, token, 0);
+        });
+    }
+
+    /// <summary>Windows brings back a level of its own as the charger switches, sometimes after Ombra's.</summary>
+    void CheckChosen(IHardwareQueue q, int level, int token, int look)
+    {
+        if (look >= ChosenChecks.Length) return;
+        chosenTimer = Ui.After(ChosenChecks[look] - (look == 0 ? 0 : ChosenChecks[look - 1]), () =>
+        {
+            chosenTimer = 0;
+            if (hw != q || token != chosenToken || Normal != null || reading || !PowerJustChanged()) return;
+            q.Read(v =>
             {
-                chosenTimer = 0;
-                if (hw != q || Normal != null || reading || !PowerJustChanged()) return;
-                q.Read(v =>
+                if (hw != q || token != chosenToken || Normal != null || reading) return;
+                // energy saver turning it down is Windows saving power, not a level to fight
+                if (!EnergySaver() && v is int got && got != level)
                 {
-                    // energy saver turning it down is Windows saving power, not a level to fight
-                    if (hw != q || token != chosenToken || Normal != null || reading || EnergySaver() || v is not int got || Math.Abs(got - level) < DriftTolerance) return;
-                    Log.I("shade", $"{Info.Name}: Windows set it to {got}% with the power change; {level}% again");
+                    if (look > 0) Log.I("shade", $"{Info.Name}: at {got}% after the power change; {level}% again");   // the first look may find it still gliding
+                    Own(level);
                     q.Set(level);
-                });
+                }
+                CheckChosen(q, level, token, look + 1);
             });
         });
     }
     int chosenToken;
 
-    void SetChosen() { if (chosen is int c) { chosen = null; hw?.Set(c); } }
+    void SetChosen() { if (chosen is int c) { chosen = null; Own(c); hw?.Set(c); } }
+
+    /// <summary>The level this display was last given as its own, and when.</summary>
+    int? ours;
+    double oursAt;
+    void Own(int level) { ours = level; oursAt = Ui.Clock.Now; }
+    /// <summary>
+    /// Panels take up to a second to glide to a new level, and report where they are on the way. A read in that time,
+    /// or one a percent off, is the level Ombra gave it: taken for a new one, 80 became 79, then 78.
+    /// </summary>
+    public const double Glide = 1.5;
+    int OwnFrom(int read) => ours is int o && (Math.Abs(read - o) < DriftTolerance || Ui.Clock.Now - oursAt < Glide) ? o : read;
 
     /// <summary>The probe found the display's brightness control (or none: null).</summary>
     public void Attach(IHardwareQueue queue, string kind)
@@ -177,7 +202,9 @@ public sealed class Shade : IDisposable
             // slider, the brightness keys, the monitor's buttons, another app) and less than a drift check
             // ago, that's what they want: fading back to the old level would undo it.
             Target = 1;
-            int baseline = settled >= 0 ? settled : lastSet;
+            // Only once the dim has settled: before that the panel may still be gliding down to it, and the
+            // brightness it passed through was kept as the one to have.
+            int baseline = settled;
             var q = hw;
             reading = true;
             int token = ++readToken;
@@ -231,7 +258,7 @@ public sealed class Shade : IDisposable
                     else
                     {
                         lastSet = n;   // it's at n now: no need to write that again
-                        Normal = chosen ?? n; chosen = null;
+                        Normal = chosen ?? OwnFrom(n); chosen = null;
                         // on disk before the first step down: if Ombra dies now, the next start puts it back
                         Journal.Set(Info.Key, Normal);
                         Log.I("shade", $"{Info.Name}: was at {n}%");
@@ -249,7 +276,7 @@ public sealed class Shade : IDisposable
     void StartFade(double to, double seconds)
     {
         Target = to; goal = Share(to);
-        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds); settled = -1; fadeSteps = 0;
+        fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds); settled = -1; fadeSteps = 0; lastLook = -1; looks = 0;
         Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
         if (animTimer == 0) Animate(); else { Ui.Cancel(ref animTimer); Animate(); }
     }
@@ -336,7 +363,10 @@ public sealed class Shade : IDisposable
                 }
                 if (off) Log.W("shade", $"{Info.Name}: still at {v}% instead of {n}%; the next start tries again");
                 else Log.D("shade", $"{Info.Name}: back at {(v is int at ? $"{at}%" : $"{n}% (it didn't say)")}");
+                if (!off) Own(n);
                 Forget(putBack: !off);
+                // plugging in is what woke it: Windows' own change can still be on its way
+                if (PowerJustChanged()) CheckChosen(q, n, ++chosenToken, 0);
             });
         });
     }
@@ -354,6 +384,9 @@ public sealed class Shade : IDisposable
         q.Read(v =>
         {
             if (Target >= 1 || animTimer != 0 || !viaHardware || hw != q || lastSet != expect) return;
+            // still gliding: look again until it stays put (a second look in any case, the first has nothing to compare with)
+            int before = lastLook; lastLook = v ?? -1;
+            if (v is int at && Math.Abs(at - before) > 1 && looks++ < 5) { driftTimer = Ui.After(ConfirmAfter, Settle); return; }
             if (v is int got && Normal is int n && Math.Abs(got - n) <= 1 && expect < n - 2)
             {
                 Log.W("shade", $"{Info.Name}: its brightness stayed at {got}% when set to {expect}%; using the overlay");
@@ -413,7 +446,7 @@ public sealed class Shade : IDisposable
     {
         Log.I("shade", $"{Info.Name}: brightness changed to {got}% by something else while dimmed; leaving it there");
         if (Normal != null) Journal.PutBack(Info.Key, got);
-        Normal = null; lastSet = -1; viaHardware = false; settled = -1;
+        Normal = null; lastSet = -1; viaHardware = false; settled = -1; ours = null;
         Level = Target = goal = 1;
         Changed?.Invoke(this);
         Drifted?.Invoke(this, got);
@@ -428,6 +461,7 @@ public sealed class Shade : IDisposable
         if (Normal is int n && hw != null)
         {
             bool ok = hw.SetAndWait(n, timeoutMs);
+            Own(n);
             Log.I("shade", $"{Info.Name}: put back to {n}%{(ok ? "" : " (not confirmed in time)")}");
             // the journal keeps it only if it may not have worked, so the next start tries again
             if (ok) Journal.PutBack(Info.Key, n);

@@ -29,6 +29,7 @@ public static partial class Scenarios
         else arrange(sys);
         var cfg = new Config();
         cfg.Plugged.Bright = cfg.Battery.Bright = null;   // the screen's own level, unless a scenario is about setting it
+        cfg.Plugged.Deep = cfg.Battery.Deep = true;
         configure?.Invoke(cfg);
         cfg.Normalize();
         var dm = new Dimmer(sys, () => cfg, (b, d) => queue?.Invoke(b) ?? new InlineQueue(b), a => a());
@@ -252,17 +253,13 @@ public static partial class Scenarios
         Eq(Stage.Dim, r["laptop"].Stage, "dims again after resuming");
     }
 
-    [Scenario("dragging a level previews it on the displays, and letting go brings them back")]
+    [Scenario("a display's Preview shows the level on that display only, and it comes back after")]
     public static void Preview()
     {
         var r = Desk(TwoDisplays);
-        r.Dm.Preview(0.5);
-        r.Wait(0.5);
-        Eq(50, r.Hw("laptop").Level, "laptop at 50%");
-        Eq(50, r.Hw("monitor").Level, "monitor at 50%");
         r.Dm.Preview(0.25, "monitor");
-        r.Wait(0.5);
-        Eq(80, r.Hw("laptop").Level, "only the monitor previews now");
+        r.Wait(2.5);
+        Eq(80, r.Hw("laptop").Level, "only the monitor previews");
         Eq(25, r.Hw("monitor").Level, "monitor at 25%");
         r.Dm.EndPreview();
         r.Wait(0.6);
@@ -420,6 +417,26 @@ public static partial class Scenarios
         Eq(Stage.Dim, r["laptop"].Stage, "the setting off: dims");
     }
 
+    [Scenario("a video full screen on a TV Ombra doesn't dim, nobody touching anything: kept awake together, the laptop stays awake while it plays and dims once it's paused; each on its own, the laptop dims either way")]
+    public static void VideoOnTheOtherDisplay()
+    {
+        foreach (bool together in new[] { true, false })
+        {
+            var r = Desk(s => { s.Add("laptop", "Built-in display", new FakeBrightness(80), true); s.Add("tv", "TV", null); }, c => { c.EachDisplayOnItsOwn = !together; c.Prefs("tv").Dim = false; });
+            r.Sys.Fullscreen.Add(r["tv"].Info.Monitor); r.Sys.Fg = r["tv"].Info.Monitor;
+            r.Sys.Video = true;
+            r.Wait(400);
+            Eq(together ? Stage.Awake : Stage.Dim, r["laptop"].Stage, $"together {together}: playing");
+            r.Sys.Video = false;   // paused
+            r.Wait(118);
+            if (together) Eq(Stage.Awake, r["laptop"].Stage, "the whole wait from when it was paused");
+            r.Wait(7);
+            Eq(Stage.Dim, r["laptop"].Stage, $"together {together}: paused");
+            r.Sys.Video = true; r.Wait(2);
+            Eq(together ? Stage.Awake : Stage.Dim, r["laptop"].Stage, $"together {together}: playing again");
+        }
+    }
+
     [Scenario("only the chosen displays dim when 'all displays' is off")]
     public static void ChosenDisplays()
     {
@@ -510,11 +527,11 @@ public static partial class Scenarios
         Eq(0, Journal.Read().Count, "nothing left to put back");
     }
 
-    [Scenario("a display's Preview fades down the way dimming does; a dragged level shows at once")]
+    [Scenario("a display's Preview fades down the way dimming does, and comes back quickly")]
     public static void PreviewFades()
     {
         var r = Desk(s => s.Add("tv", "Living room TV", null));
-        r.Dm.Preview(0.3, "tv", gentle: true);
+        r.Dm.Preview(0.3, "tv");
         r.Wait(0.5);
         double mid = r.Overlay("tv").Darkness;
         True(mid > 0.02 && mid < 0.6, $"partway after half a second of a 2 s fade, got {mid:0.00}");
@@ -522,9 +539,7 @@ public static partial class Scenarios
         True(Math.Abs(r.Overlay("tv").Darkness - 0.7) < 1e-6, "there after the fade");
         r.Dm.EndPreview();
         r.Wait(0.5);
-        r.Dm.Preview(0.3, "tv");
-        r.Wait(0.2);
-        True(Math.Abs(r.Overlay("tv").Darkness - 0.7) < 1e-6, "a dragged level is there at once");
+        Eq(0.0, r.Overlay("tv").Darkness, "back");
     }
 
     [Scenario("settings from when there was an 'all displays' choice: every display on, unless it was a choice")]

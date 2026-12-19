@@ -131,6 +131,7 @@ public sealed unsafe partial class SettingsWindow
         byHwnd.Remove(hwnd);
         hwnd = 0;
         surface?.Dispose(); surface = null;
+        FinishDrag();
         if (app.Dimmer?.Previewing == true) app.Dimmer.EndPreview();
         // the GPU objects are only for this window: let them go so Ombra in the tray stays small
         canvas.Release();
@@ -327,6 +328,7 @@ public sealed unsafe partial class SettingsWindow
     /// <summary>The window, <paramref name="winW"/> by <paramref name="winH"/> (in its own units), title bar included.</summary>
     void Draw(float winW, float winH)
     {
+        if (ux.Dragging == null) FinishDrag();
         var c = canvas;
         ux.BeginFrame(c);
         LaidOutForTest?.Clear();
@@ -679,7 +681,8 @@ public sealed unsafe partial class SettingsWindow
             double nv = stops[(int)Math.Round(v * (stops.Length - 1))];
             set(nv);
             dragging?.Invoke(nv, fin);
-            if (fin) Changed(); else { work.Normalize(); dirty = true; }
+            dragged = !fin;
+            if (fin) { dragFrom = null; Changed(); } else { work.Normalize(); dirty = true; }
         }, Accent, 4, true, stops.Length < 2 ? 1 : last / (float)(stops.Length - 1));
         canvas.Text(fmt(value), new Box(b.Right - 20 - 64, b.Y, 64, b.H), 12.5f, Col.White.A(0.85f), FontWeight.SemiBold, HAlign.Right);
     }
@@ -904,19 +907,20 @@ public sealed unsafe partial class SettingsWindow
     static readonly double[] FurtherStops = Config.WaitStops.Append(Never).ToArray();
     /// <summary>The levels as they were when a drag began: the ones it pushes down come back up with it.</summary>
     Profile dragFrom;
-    long previewEnd;
+    /// <summary>A slider has moved and not been let go yet.</summary>
+    bool dragged;
 
-    void PreviewLevel(double percent, bool fin)
+    /// <summary>A drag that ended without a release (another window took over, this one closed) counts where it got to.</summary>
+    void FinishDrag()
     {
-        Ui.Cancel(ref previewEnd);
-        app.Dimmer.Preview(percent / 100);
-        // let go: the level stays a moment so it can be seen, then everything comes back
-        if (fin) previewEnd = Ui.After(0.8, () => app.Dimmer.EndPreview());
+        if (!dragged) return;
+        dragged = false; dragFrom = null;
+        Changed();
     }
+    long previewEnd;
 
     void Dimming(Layout L)
     {
-        if (ux.Dragging == null) dragFrom = null;
         if (!app.Sys.HasBattery) { L.Header("Dim"); Levels(L, "ac", work.Plugged, false); }
         else
         {
@@ -952,11 +956,11 @@ public sealed unsafe partial class SettingsWindow
                 if (!fin && (battery == null || battery == (app.Sys.OnBattery == true))) app.Dimmer.TryPanel(p.Bright.Value);
             });
         Stops(L, id + ":after", "Dim after", "How long a display goes unused first", p.DimAfter, WaitStops, Minutes, v => p.DimAfter = v);
-        Stops(L, id + ":level", "Dim to", "Drag to see it", p.DimLevel, LevelStops, Pct, v => Set(() => p.DimLevel = (int)v), (_, fin) => PreviewLevel(p.DimLevel, fin), max: full - Profile.Step);
+        Stops(L, id + ":level", "Dim to", "The brightness it goes down to", p.DimLevel, LevelStops, Pct, v => Set(() => p.DimLevel = (int)v), max: full - Profile.Step);
         Stops(L, id + ":deepafter", "Dim further after", p.Deep ? $"After it dims, so {Minutes(p.DimAfter + p.DeepAfter)} in total" : "It stays at the first level", p.Deep ? p.DeepAfter : Never, FurtherStops,
             v => v == Never ? "Never" : Minutes(v), v => { p.Deep = v != Never; if (p.Deep) p.DeepAfter = v; });
         using (When(id + "deep", p.Deep))
-            Stops(L, id + ":deeplevel", "Dim further to", "Darker than the first level", p.DeepLevel, LevelStops, Pct, v => Set(() => p.DeepLevel = (int)v), (_, fin) => PreviewLevel(p.DeepLevel, fin), max: p.DimLevel - Profile.Step);
+            Stops(L, id + ":deeplevel", "Dim further to", "Darker than the first level", p.DeepLevel, LevelStops, Pct, v => Set(() => p.DeepLevel = (int)v), max: p.DimLevel - Profile.Step);
     }
 
     void DisplaysPage(Layout L)
@@ -1005,7 +1009,7 @@ public sealed unsafe partial class SettingsWindow
                     {
                         Ui.Cancel(ref previewEnd);
                         // it fades down the way dimming will, holds a moment, and comes back
-                        app.Dimmer.Preview(lvl / 100.0, key, gentle: true);
+                        app.Dimmer.Preview(lvl / 100.0, key);
                         previewEnd = Ui.After(work.FadeOutSeconds + 1.6, () => app.Dimmer.EndPreview());
                     }, Col.White);
                     ux.Find("b:p" + i).Tooltip = $"Shows this display at {lvl}% for a moment";
@@ -1019,7 +1023,7 @@ public sealed unsafe partial class SettingsWindow
         L.Header("What keeps a display awake");
         if (dm.Displays.Count > 1)
             Toggle(L, "together", "Keep all displays awake together", "While you use one, the others don't dim", !work.EachDisplayOnItsOwn, v => work.EachDisplayOnItsOwn = !v,
-                "Off: a display you aren't using dims, even while you work on another. On: nothing dims until you've stopped using all of them.");
+                "Off: a display you aren't using dims, even while you work or watch something on another. On: nothing dims until you've stopped using all of them and no video or game is playing.");
         Toggle(L, "video", "Videos and games", "A display stays awake while one plays on it", work.AwakeForVideo, v => work.AwakeForVideo = v,
             "Video players, browsers and most games ask Windows to keep the screen on while they play. Ombra keeps the display showing them awake: the one they fill, or the one with the window you last used. A paused video stops asking, so its display dims.");
         L.End();

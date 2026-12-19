@@ -12,8 +12,8 @@ public sealed class Profile
     public double DimAfter { get; set; } = 120;
     /// <summary>Dimmed brightness, in percent: the display's own brightness, not a share of what it had.</summary>
     public int DimLevel { get; set; } = 30;
-    /// <summary>A second, deeper stage after a longer wait.</summary>
-    public bool Deep { get; set; } = true;
+    /// <summary>A second, deeper stage after a longer wait. Off until someone picks a wait for it.</summary>
+    public bool Deep { get; set; }
     /// <summary>Seconds from the first dim to the deeper stage.</summary>
     public double DeepAfter { get; set; } = 600;
     public int DeepLevel { get; set; } = 10;
@@ -98,6 +98,15 @@ public sealed class Config
 
     /// <summary>Whether this display is one Ombra dims.</summary>
     public bool Dims(string key) => !Displays.TryGetValue(key ?? "", out var p) || p.Dim;
+
+    /// <summary>The settings in a line, for the log: a bug report says what they were at the time.</summary>
+    public string Describe()
+    {
+        static string P(Profile p) => $"{(p.Bright is int b ? $"{b}%, " : "")}{p.DimLevel}% after {p.DimAfter:0}s{(p.Deep ? $", {p.DeepLevel}% after {p.DeepAfter:0}s more" : "")}";
+        return (UseBatteryProfile ? $"plugged in {P(Plugged)}; on battery {P(Battery)}" : $"always {P(Plugged)}")
+            + $"; fade {Fade}; displays awake together {(EachDisplayOnItsOwn ? "off" : "on")}; videos and games {(AwakeForVideo ? "on" : "off")}"
+            + string.Concat(Displays.Values.Where(d => !d.Dim || d.Method != "auto").Select(d => $"; {d.Name}: {(d.Dim ? d.Method : "off")}"));
+    }
 
     public Config Clone()
     {
