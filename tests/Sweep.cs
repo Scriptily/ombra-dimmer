@@ -23,14 +23,30 @@ public static partial class Scenarios
         public readonly ID2D1DeviceContext Ctx;
         public readonly ID2D1Bitmap1 Target;
         readonly int w, h;
-        public Offscreen(int w, int h)
+        /// <param name="scale">the screen's scale: w and h are the window's own units, as it draws in them</param>
+        public Offscreen(int dipW, int dipH, float scale = 1)
         {
             if (Gfx.D2DDevice == null) Gfx.Init(true);
-            this.w = w; this.h = h;
+            w = (int)(dipW * scale); h = (int)(dipH * scale);
             Ctx = Gfx.D2DDevice.CreateDeviceContext(DeviceContextOptions.None);
             Target = Ctx.CreateBitmap(new SizeI(w, h), IntPtr.Zero, 0,
-                new BitmapProperties1(new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.Target));
+                new BitmapProperties1(new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96 * scale, 96 * scale, BitmapOptions.Target));
             Ctx.Target = Target;
+            Ctx.Dpi = new Vortice.Mathematics.Size(96 * scale, 96 * scale);
+        }
+        /// <summary>The picture's bytes (BGRA), row after row.</summary>
+        public byte[] Pixels()
+        {
+            using var read = Ctx.CreateBitmap(new SizeI(w, h), IntPtr.Zero, 0, new BitmapProperties1(Target.PixelFormat, Target.Dpi.Width, Target.Dpi.Height, BitmapOptions.CpuRead | BitmapOptions.CannotDraw));
+            read.CopyFromBitmap(Target);
+            var map = read.Map(MapOptions.Read);
+            try
+            {
+                var px = new byte[w * h * 4];
+                for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(map.Bits + y * (int)map.Pitch, px, y * w * 4, w * 4);
+                return px;
+            }
+            finally { read.Unmap(); }
         }
         public void Draw(Action<ID2D1DeviceContext> draw)
         {

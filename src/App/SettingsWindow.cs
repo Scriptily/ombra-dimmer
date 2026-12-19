@@ -26,6 +26,11 @@ public sealed unsafe partial class SettingsWindow
     bool dirty = true;
     double lastFrame, lastStep;
     bool loaderShown, vsyncTaken;
+    readonly FrameLog frames = new("settings");
+    /// <summary>When the window was asked for, until its first frame shows (how long opening takes, for the log).</summary>
+    long openAsked;
+    /// <summary>Frames this window lets wait for the screen (see Surface.Queue).</summary>
+    internal const int FrameQueue = 2;
     Config work;
     float scrollY, scrollTarget, contentH;
     static readonly Dictionary<nint, SettingsWindow> byHwnd = new();
@@ -61,7 +66,7 @@ public sealed unsafe partial class SettingsWindow
     {
         work = app.Cfg.Clone();
         opened = Ui.Clock.Now;
-        if (!Alive) Create();
+        if (!Alive) { openAsked = System.Diagnostics.Stopwatch.GetTimestamp(); Create(); }
         if (page != null) GoTo(page);
         if (Win32.IsIconic(hwnd)) Win32.ShowWindow(hwnd, Win32.SW_RESTORE);
         Win32.ShowWindow(hwnd, Win32.SW_SHOWNORMAL);
@@ -114,7 +119,7 @@ public sealed unsafe partial class SettingsWindow
         caption = new GlassCaption(hwnd, () => scale, () => dirty = true, "Ombra", canMaximize: true);
         caption.Apply();
         Win32.GetClientRect(hwnd, out var rc);
-        surface = new Surface(hwnd, rc.Width, rc.Height) { Dpi = 96 * scale };
+        surface = new Surface(hwnd, rc.Width, rc.Height) { Dpi = 96 * scale, Queue = FrameQueue };
         Log.I("settings", "window opened");
     }
 
@@ -181,7 +186,12 @@ public sealed unsafe partial class SettingsWindow
         bool loader = (loaderShown || marqueeShown) && now - lastFrame >= 1 / 30.0 || marqueeGliding;
         bool tipDue = now >= ux.TipDue;
         bool second = section == 0 && Math.Floor(now) != Math.Floor(lastFrame);
-        if (!dirty && !ux.Step(0) && !loader && !tipDue && !second) { lastStep = now; return; }
+        if (!dirty && !ux.Step(0) && !loader && !tipDue && !second)
+        {
+            lastStep = now;
+            if (frames.Idle(now) is { } burst) Log.D("perf", burst);
+            return;
+        }
         if (surface.FrameWaitHandle != 0 && !vsyncTaken && !surface.PresentWaits && Win32.WaitForSingleObject(surface.FrameWaitHandle, 0) != 0) return;
         vsyncTaken = false;
         ux.Step(Math.Clamp(now - lastStep, 0, 0.05));
@@ -189,10 +199,18 @@ public sealed unsafe partial class SettingsWindow
         dirty = false;
         var ctx = surface.Begin();
         canvas.Begin(ctx);
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         try { Render(); } catch (Exception ex) { Log.E("settings", "render failed", ex); }
+        double built = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
         loaderShown = canvas.LoaderDrawn;
         marqueeShown = canvas.MarqueeMoved; marqueeGliding = canvas.MarqueeGliding;
         surface.End();
+        if (frames.Frame(now, built, surface.LastEndDrawMs, surface.LastPresentMs, Win32.CompositorHz) is { } line) Log.D("perf", line);
+        if (openAsked != 0)
+        {
+            Log.D("perf", $"settings showed its first frame {System.Diagnostics.Stopwatch.GetElapsedTime(openAsked).TotalMilliseconds:0} ms after it was asked for");
+            openAsked = 0;
+        }
     }
 
     [UnmanagedCallersOnly]

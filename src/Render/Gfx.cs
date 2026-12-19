@@ -59,6 +59,8 @@ public static class Gfx
     public static string AdapterName { get; private set; } = "?";
     /// <summary>Software rendering (tests, or a machine with no usable GPU).</summary>
     public static bool Warp { get; private set; }
+    /// <summary>Drawing on the processor (Windows' WARP), asked for or fallen back to: no GPU to do it.</summary>
+    public static bool Software { get; internal set; }
 
     /// <summary>Only the imaging factory (tests decode images without a GPU device).</summary>
     public static void InitImaging() => Wic ??= new IWICImagingFactory();
@@ -115,7 +117,7 @@ public static class Gfx
         if (Warp)
         {
             D3D11.D3D11CreateDevice(IntPtr.Zero, DriverType.Warp, DeviceCreationFlags.BgraSupport, levels, out dev).CheckError();
-            AdapterName = "WARP";
+            AdapterName = "WARP"; Software = true;
         }
         else
         {
@@ -124,9 +126,9 @@ public static class Gfx
             {
                 Log.W("gfx", $"hardware device failed 0x{r.Code:X8}; falling back to WARP");
                 D3D11.D3D11CreateDevice(IntPtr.Zero, DriverType.Warp, DeviceCreationFlags.BgraSupport, levels, out dev).CheckError();
-                AdapterName = "WARP (fallback)";
+                AdapterName = "WARP (fallback)"; Software = true;
             }
-            else AdapterName = adapter?.Description1.Description ?? "default";
+            else { AdapterName = adapter?.Description1.Description ?? "default"; Software = false; }
         }
         adapter?.Dispose();
         Device = dev;
@@ -245,20 +247,31 @@ public sealed class Surface : IDisposable
 
     public Surface(nint hwnd, int w, int h) { Hwnd = hwnd; Width = Math.Max(1, w); Height = Math.Max(1, h); }
 
+    /// <summary>
+    /// How many frames may wait for the screen (1 unless set). Settings takes 2: beside a faster screen (a 120 Hz
+    /// laptop and a 144 Hz TV) Windows composes at the faster one's rate, and each Present waited about 5 ms for the
+    /// frame before it to be taken, so the next refresh was missed as often as not. With room for one more it
+    /// returns at once. One more buffer with it, so drawing the next frame doesn't wait for one either.
+    /// </summary>
+    public int Queue { get; init; } = 1;
+    uint Latency => (uint)Math.Clamp(Queue, 1, 3);
+    internal uint Buffers => Latency + 1;
+    internal (uint latency, uint buffers) MadeForTest { get { using var s2 = swap.QueryInterface<IDXGISwapChain2>(); return (s2.MaximumFrameLatency, swap.Description1.BufferCount); } }
+
     void Build()
     {
         Release();
         generation = Gfx.Generation;
         var desc = new SwapChainDescription1
         {
-            Width = (uint)Width, Height = (uint)Height, Format = Format.B8G8R8A8_UNorm, BufferCount = 2,
+            Width = (uint)Width, Height = (uint)Height, Format = Format.B8G8R8A8_UNorm, BufferCount = Buffers,
             SwapEffect = SwapEffect.FlipSequential, BufferUsage = Usage.RenderTargetOutput, SampleDescription = new SampleDescription(1, 0),
             AlphaMode = Vortice.DXGI.AlphaMode.Premultiplied, Scaling = Scaling.Stretch, Flags = SwapChainFlags.FrameLatencyWaitableObject,
         };
         swap = Gfx.DxgiFactory.CreateSwapChainForComposition(Gfx.Device, desc);
         using (var s2 = swap.QueryInterface<IDXGISwapChain2>())
         {
-            s2.MaximumFrameLatency = 1;
+            s2.MaximumFrameLatency = Latency;
             FrameWaitHandle = s2.FrameLatencyWaitableObject;
         }
         Ctx = Gfx.D2DDevice.CreateDeviceContext(DeviceContextOptions.None);
@@ -289,7 +302,7 @@ public sealed class Surface : IDisposable
         Width = w; Height = h;
         if (swap == null) return;
         Ctx.Target = null; backbuffer?.Dispose(); backbuffer = null;
-        var r = swap.ResizeBuffers(2, (uint)w, (uint)h, Format.B8G8R8A8_UNorm, SwapChainFlags.FrameLatencyWaitableObject);
+        var r = swap.ResizeBuffers(Buffers, (uint)w, (uint)h, Format.B8G8R8A8_UNorm, SwapChainFlags.FrameLatencyWaitableObject);
         if (r.Failure) { Log.W("gfx", $"ResizeBuffers 0x{r.Code:X8}; rebuilding surface"); Release(); return; }
         BindBackbuffer();
     }
