@@ -7,7 +7,7 @@ counts its changes, so 1.4 with three fixes is 1.4.3. The first release was
 named 1.0.0 and has been renamed 1.0. Each release's section below is also its
 GitHub release notes.
 
-## [Unreleased]
+## [1.3] - 2026-12-19
 
 ### Added
 
@@ -43,12 +43,12 @@ GitHub release notes.
 - Settings only shows what applies to your PC. One without a battery has no
   battery settings, and one with a single display has no settings about the
   others.
-- Without a graphics card to draw with (a virtual machine, a missing driver),
-  each frame of Settings takes half to a quarter of the time, so scrolling is
-  smoother there. Nothing looks different.
 - Settings scrolls evenly on a screen next to a faster one. On a 120 Hz laptop
   beside a 144 Hz TV, frames came 7 and 13 ms apart by turns; they now come
   with each of the laptop's own refreshes. The setup wizard does the same.
+- Without a graphics card to draw with (a virtual machine, a missing driver),
+  each frame of Settings takes half to a quarter of the time, so scrolling is
+  smoother there. Nothing looks different.
 - The log now has your settings when they change, when the charger or energy
   saver switches, when a video holds a display awake, when a display is slow to
   answer, and how smoothly Settings drew. Lines are saved to disk right away, so
