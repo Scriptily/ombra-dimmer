@@ -135,6 +135,31 @@ public static partial class Scenarios
         dm.Stop();
     }
 
+    [Scenario("a window in motion gets its next frame at its own screen's refresh (a 120 Hz laptop beside a 144 Hz TV got them unevenly); where that can't be had, at its swap chain's signal; at rest, the wait is for messages only")]
+    public static void FramesComeWithTheScreen()
+    {
+        if (Gfx.D2DDevice == null) Gfx.Init(true);
+        nint h = Win32.CreateWindowExW(Win32.WS_EX_NOREDIRECTIONBITMAP, "Static", "", Win32.WS_POPUP, 0, 0, 200, 100, 0, 0, 0, 0);   // never shown
+        try
+        {
+            using var s = new Surface(h, 200, 100);
+            s.Begin(); s.End();
+            int waits = 0; bool onThisGpu = true;
+            s.RefreshForTest = () => { waits++; return onThisGpu; };
+            True(!Surface.WaitForFrame(null, 0), "at rest: no frame due");
+            Eq(0, waits, "at rest: no refresh waited for");
+            for (int i = 0; i < 5; i++) True(Surface.WaitForFrame(s, 0), "moving: a frame each refresh, the swap chain's signal not needed");
+            Eq(5, waits, "one refresh each");
+            onThisGpu = false;
+            // the swap chain says once that it's ready for a frame (the frame above is taken by then), and then not until another is drawn
+            for (int i = 0; i < 5 && Win32.WaitForSingleObject(s.FrameWaitHandle, 100) == 0; i++) { }
+            True(!Surface.WaitForFrame(s, 5), "not its screen's GPU, and the swap chain isn't ready: no frame yet");
+            s.RefreshForTest = null;
+            True(!s.WaitForScreenRefresh(), "software drawing has no screen to wait for");
+        }
+        finally { Win32.DestroyWindow(h); }
+    }
+
     [Scenario("the log says how a scroll went once it ends (frames, missed refreshes, where the time went), also when Home's one frame a second follows it; a few frames or a lone one say nothing")]
     public static void FrameLogSaysHowItWent()
     {

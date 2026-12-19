@@ -173,7 +173,8 @@ public sealed unsafe partial class SettingsWindow
         return Math.Max(0, Math.Min(tip, tick));
     }
 
-    public nint FrameWait => Visible && (dirty || ux.Step(0) || marqueeGliding) ? surface.FrameWaitHandle : 0;
+    /// <summary>Its surface while something on it moves: the main loop waits for its next frame (null when at rest).</summary>
+    public Surface Moving => Visible && (dirty || ux.Step(0) || marqueeGliding) ? surface : null;
     bool marqueeShown, marqueeGliding;
     public void VsyncTaken() => vsyncTaken = true;
 

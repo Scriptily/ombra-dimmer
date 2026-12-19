@@ -228,9 +228,7 @@ public sealed unsafe partial class SetupWizard
             // refresh, not for a timer: a page sliding on its own used to sleep 200 ms between frames, five frames a
             // second, so every page change looked slow and choppy.
             bool moving = dirty || spin || ux.Step(0);
-            nint fw = moving ? surface.FrameWaitHandle : 0;
-            uint r = Win32.MsgWaitForMultipleObjectsEx(fw != 0 ? 1u : 0u, &fw, moving ? 20u : 200u, Win32.QS_ALLINPUT, Win32.MWMO_INPUTAVAILABLE);
-            if (fw != 0 && r == Win32.WAIT_OBJECT_0) vsyncTaken = true;
+            if (Surface.WaitForFrame(moving ? surface : null, moving ? 20u : 200u)) vsyncTaken = true;
         }
         Log.I("wizard", "setup wizard closed: " + exitCode);
         Log.Flush();

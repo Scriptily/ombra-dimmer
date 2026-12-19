@@ -215,6 +215,7 @@ public sealed class Surface : IDisposable
     /// </summary>
     public bool WaitForScreenRefresh()
     {
+        if (RefreshForTest != null) return RefreshForTest();
         try
         {
             nint mon = Win32.MonitorFromWindow(Hwnd, 2 /* nearest */);
@@ -235,6 +236,21 @@ public sealed class Surface : IDisposable
             return true;
         }
         catch { output = null; return false; }
+    }
+
+    internal Func<bool> RefreshForTest;
+
+    /// <summary>
+    /// The main loop's wait: for a message or <paramref name="ms"/> and, when <paramref name="moving"/> has something
+    /// in motion, for its next frame, which is then due (true). That's its own screen's refresh where it can be: on the
+    /// swap chain's signal alone, a 120 Hz laptop beside a 144 Hz TV got frames 7 and 13 ms apart by turns.
+    /// </summary>
+    public static unsafe bool WaitForFrame(Surface moving, uint ms)
+    {
+        nint h = moving?.FrameWaitHandle ?? 0;
+        if (h != 0 && moving.WaitForScreenRefresh()) return true;
+        uint r = Win32.MsgWaitForMultipleObjectsEx(h != 0 ? 1u : 0u, &h, ms, Win32.QS_ALLINPUT, Win32.MWMO_INPUTAVAILABLE);
+        return h != 0 && r == Win32.WAIT_OBJECT_0;
     }
 
     IDXGISwapChain1 swap;
@@ -360,5 +376,9 @@ public sealed class Surface : IDisposable
         swap?.Dispose(); swap = null;
     }
 
-    public void Dispose() => Release();
+    public void Dispose()
+    {
+        Release();
+        output?.Dispose(); output = null; outputFor = 0;   // it keeps the whole GPU adapter alive, and Ombra in the tray holds none
+    }
 }

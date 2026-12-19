@@ -142,9 +142,7 @@ public sealed unsafe partial class App
             if (quitting) break;
             double due = Math.Min(Ui.NextDue(), settings?.NextWake() ?? double.PositiveInfinity);
             uint ms = double.IsPositiveInfinity(due) ? Win32.INFINITE : (uint)Math.Clamp(Math.Ceiling(due * 1000), 0, 3_600_000);
-            nint wait = settings?.FrameWait ?? 0;
-            uint r = Win32.MsgWaitForMultipleObjectsEx(wait != 0 ? 1u : 0u, &wait, ms, Win32.QS_ALLINPUT, Win32.MWMO_INPUTAVAILABLE);
-            if (wait != 0 && r == Win32.WAIT_OBJECT_0) settings?.VsyncTaken();
+            if (Render.Surface.WaitForFrame(settings?.Moving, ms)) settings.VsyncTaken();
             while (Win32.PeekMessageW(out msg, 0, 0, 0, Win32.PM_REMOVE))
             {
                 if (msg.message == Win32.WM_QUIT) { quitting = true; break; }
