@@ -615,6 +615,38 @@ public static partial class Scenarios
         Eq((80, 60), (dev.StoredAc, dev.StoredDc), "one given just before the last set counts");
     }
 
+    [Scenario("the log says a brightness change is coming before the display is touched, once per fade, so a PC that goes down with it leaves a trace; a disk that doesn't answer never holds the display up")]
+    public static void SaidBeforeChanging()
+    {
+        string name = $"Traced display {Guid.NewGuid():N}";
+        string[] Lines()
+        {
+            using var f = new FileStream(Log.FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return new StreamReader(f).ReadToEnd().Split('\n').Where(l => l.Contains(name)).ToArray();
+        }
+        var dev = new Traced { Look = Lines };
+        using var q = new HardwareThread(dev, name);
+        foreach (int v in new[] { 70, 60, 50 }) True(q.SetAndWait(v, 2000), "set");
+        Eq(1, dev.Seen[0].Length, "on disk before the first step");
+        True(dev.Seen[0][0].EndsWith("changing it, 70% first"), dev.Seen[0][0]);
+        Eq(1, Lines().Length, "a fade is one line");
+        Thread.Sleep(600);
+        True(q.SetAndWait(80, 2000), "set");
+        Eq(2, dev.Seen[3].Length, "the next change has its own");
+
+        dev.Look = null;
+        Thread.Sleep(600);
+        lock (Log.fileLock) True(q.SetAndWait(40, 1000), "set with the disk busy");
+    }
+
+    sealed class Traced : IBrightness
+    {
+        public Func<string[]> Look; public readonly List<string[]> Seen = new();
+        public string Kind => "test"; public int MaxFadeSteps => 40;
+        public int? Get() => 50;
+        public bool Set(int percent) { if (Look != null) Seen.Add(Look()); return true; }
+    }
+
     [Scenario("an update from a version without a brightness setting keeps the screen as it is, for both power sources; 80% is for a new install, or when the settings are lost")]
     public static void UpdateKeepsBrightness()
     {

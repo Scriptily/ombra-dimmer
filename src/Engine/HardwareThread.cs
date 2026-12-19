@@ -33,6 +33,20 @@ public sealed class HardwareThread : IHardwareQueue
     public const double SlowMs = 400;
     long startedAt; string doing; bool saidStuck;
 
+    /// <summary>Sets closer together than this (ms) are one change, as in a fade.</summary>
+    const double SameChangeMs = 500;
+    long lastSet;
+
+    /// <summary>
+    /// A graphics driver can take the whole PC down as the brightness changes. With this on disk before the first
+    /// step, the log can tell whether that's what Ombra was doing.
+    /// </summary>
+    void SayFirst(int pct)
+    {
+        if (lastSet == 0 || System.Diagnostics.Stopwatch.GetElapsedTime(lastSet).TotalMilliseconds > SameChangeMs)
+            Log.First("brightness", $"{name}: changing it, {pct}% first");
+    }
+
     /// <summary>A call that never returns would leave no trace: the next one to queue behind it says so (under the lock).</summary>
     void SayIfStuck()
     {
@@ -97,7 +111,9 @@ public sealed class HardwareThread : IHardwareQueue
                 else
                 {
                     bool ok = false;
+                    SayFirst(job.pct);
                     try { ok = dev.Set(job.pct); } catch (Exception ex) { Log.D("brightness", $"{name}: set {job.pct}% failed: {ex.Message}"); }
+                    lastSet = System.Diagnostics.Stopwatch.GetTimestamp();
                     if (job.result != null) job.result[0] = ok;
                     job.wait?.Set();
                     if (job.setDone != null) { var cb = job.setDone; Ui.Post(() => cb(ok)); }

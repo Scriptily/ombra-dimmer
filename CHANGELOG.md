@@ -51,8 +51,8 @@ GitHub release notes.
   with each of the laptop's own refreshes. The setup wizard does the same.
 - The log now has your settings when they change, when the charger or energy
   saver switches, when a video holds a display awake, when a display is slow to
-  answer, and how smoothly Settings drew. A bug report about any of these has
-  something to go on.
+  answer, and how smoothly Settings drew. Lines are saved to disk right away, so
+  they're still there if the whole PC crashes.
 
 ### Removed
 

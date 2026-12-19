@@ -10,7 +10,9 @@ public enum LogLevel { Debug, Info, Warn, Error }
 /// Verbose, rotating log in the data folder (ombra.log, 1 MB x 4; see Paths).
 /// Writes go through a queue to a background thread so a slow disk can never
 /// stall a frame; Error lines and crash reports are flushed synchronously so the
-/// last thing that happened before a crash is always on disk.
+/// last thing that happened before a crash is always on disk. Everything written
+/// goes past Windows' own cache: when the whole PC goes down, what's still in
+/// there is lost, and those are the lines that say why.
 ///
 /// It stays readable, unlike the rest of what Ombra keeps: it's what goes into a bug report. So it leaves out who
 /// it came from: the Windows account's folder and the computer's name are replaced wherever they'd appear.
@@ -25,7 +27,7 @@ public static class Log
     public static Action<string> Sink;    // tests capture lines here
     const long MaxBytes = 1 << 20;
     const int Keep = 4;
-    static readonly object fileLock = new();
+    internal static readonly object fileLock = new();
 
     public static string FilePath => path;
 
@@ -92,6 +94,21 @@ public static class Log
         queue.TryAdd(line);
     }
 
+    /// <summary>
+    /// For the line that comes before something a driver might not survive: back once it's on disk, or after
+    /// <paramref name="patience"/> ms, as a disk that's asleep mustn't hold up what the line is about.
+    /// </summary>
+    public static void First(string area, string msg, int patience = 50)
+    {
+        string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} DBG [{area,-10}] {Scrub(msg)}";
+        Sink?.Invoke(line);
+        if (Echo) Console.WriteLine(line);
+        if (path == null) return;
+        var there = new ManualResetEventSlim(false);
+        ThreadPool.QueueUserWorkItem(_ => { Flush(); AppendNow(line); there.Set(); });
+        there.Wait(patience);
+    }
+
     /// <summary>Synchronous write for crash handlers, where the writer thread may never run again.</summary>
     public static void Crash(string what, Exception ex)
     {
@@ -126,7 +143,9 @@ public static class Log
             {
                 var fi = new FileInfo(path);
                 if (fi.Exists && fi.Length > MaxBytes) Rotate();
-                File.AppendAllText(path, text, Encoding.UTF8);
+                using var f = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, 1);
+                f.Write(Encoding.UTF8.GetBytes(text));
+                f.Flush(true);
             }
             catch (Exception ex) { Debug.WriteLine("log write failed: " + ex.Message); }
         }
