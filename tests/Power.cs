@@ -131,6 +131,13 @@ public static partial class Scenarios
         Eq(80, r.Hw("laptop").Level, "90 s unused, then unplugged: still full");
         r.Wait(55);
         Eq(16, r.Hw("laptop").Level, "dims a minute after");
+
+        // plugged in again while dimmed: the longer wait brings it back, and runs from here
+        r.Sys.Battery = false; r.Dm.Reconfigure();
+        r.Wait(100);
+        Eq(80, r.Hw("laptop").Level, "back when plugged in, and still full well after");
+        r.Wait(25);
+        Eq(24, r.Hw("laptop").Level, "dims two minutes after");
     }
 
     [Scenario("energy saver lowering a dimmed display isn't taken for someone's wish: it stays dimmed and comes back to its own brightness (the scaled-down level was kept as the new one)")]

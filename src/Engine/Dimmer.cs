@@ -335,6 +335,9 @@ public sealed class Dimmer
             var stage = hold != Hold.None ? Stage.Awake
                 : prof.Deep && idle >= prof.DeepAfter ? Stage.Deep
                 : idle >= prof.DimAfter ? Stage.Dim : Stage.Awake;
+            // plugging in brought it back (the longer wait isn't up yet): someone's there, so that wait starts now.
+            // It went on from before, and the display dimmed again seconds later
+            if (stage == Stage.Awake && d.Stage != Stage.Awake && d.LastActive < powerAt) { d.LastActive = now; idle = 0; }
             if (stage != d.Stage)
             {
                 Log.I("dimmer", $"{d.Info.Name}: {d.Stage} -> {stage}{(hold != Hold.None ? $" ({hold})" : stage == Stage.Awake ? "" : $" after {idle:0}s")}");

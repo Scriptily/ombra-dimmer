@@ -295,6 +295,24 @@ public static unsafe partial class Win32
     [LibraryImport("dwmapi.dll")] public static partial int DwmSetWindowAttribute(nint h, uint attr, void* value, uint size);
     [LibraryImport("dwmapi.dll")] private static partial int DwmGetCompositionTimingInfo(nint h, byte* info);
 
+    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool MonitorInfoEx(nint mon, byte* info);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool EnumDisplaySettingsW(char* device, int mode, byte* devmode);
+
+    /// <summary>
+    /// The refresh rate of the screen a window is on, in Hz: the compositor runs at the fastest screen's, and a
+    /// laptop at 60 Hz on battery beside a 144 Hz TV isn't missing frames. The compositor's when it isn't known.
+    /// </summary>
+    public static double ScreenHz(nint hwnd)
+    {
+        byte* mi = stackalloc byte[104];   // MONITORINFOEXW: the display's name is at 40
+        *(uint*)mi = 104;
+        byte* dm = stackalloc byte[220];   // DEVMODEW: its size at 68, the refresh rate at 184
+        new Span<byte>(dm, 220).Clear();
+        *(ushort*)(dm + 68) = 220;
+        if (MonitorInfoEx(MonitorFromWindow(hwnd, 2 /* nearest */), mi) && EnumDisplaySettingsW((char*)(mi + 40), -1 /* current */, dm) && *(uint*)(dm + 184) > 1) return *(uint*)(dm + 184);
+        return CompositorHz();
+    }
+
     /// <summary>The compositor's refresh rate right now in Hz (0 when unknown): the screen can run slower than its top rate.</summary>
     public static double CompositorHz()
     {

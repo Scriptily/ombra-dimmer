@@ -18,7 +18,7 @@ public sealed class FrameLog(string window)
     int n, late; double last = double.NegativeInfinity, gapSum, gapMax, build, end, present, longest, refresh;
 
     /// <summary>A frame was drawn at <paramref name="now"/> (seconds); the rest in milliseconds.</summary>
-    /// <param name="hz">the compositor's refresh rate, asked once a burst</param>
+    /// <param name="hz">the refresh rate of the screen it's on, asked once a burst</param>
     /// <returns>the line for the burst before it, when that one ended</returns>
     public string Frame(double now, double buildMs, double endDrawMs, double presentMs, Func<double> hz)
     {

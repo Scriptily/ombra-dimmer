@@ -204,7 +204,7 @@ public sealed unsafe partial class SettingsWindow
         loaderShown = canvas.LoaderDrawn;
         marqueeShown = canvas.MarqueeMoved; marqueeGliding = canvas.MarqueeGliding;
         surface.End();
-        if (frames.Frame(now, built, surface.LastEndDrawMs, surface.LastPresentMs, Win32.CompositorHz) is { } line) Log.D("perf", line);
+        if (frames.Frame(now, built, surface.LastEndDrawMs, surface.LastPresentMs, () => Win32.ScreenHz(hwnd)) is { } line) Log.D("perf", line);
         if (openAsked != 0)
         {
             Log.D("perf", $"settings showed its first frame {System.Diagnostics.Stopwatch.GetElapsedTime(openAsked).TotalMilliseconds:0} ms after it was asked for");
