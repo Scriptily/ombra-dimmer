@@ -8,7 +8,7 @@ using Color4 = Vortice.Mathematics.Color4;
 
 namespace Ombra.Tests;
 
-/// <summary>How frames are drawn and paced: the software path, the frame queue, the timing log.</summary>
+/// <summary>How frames are drawn and paced: the software path, the timing log.</summary>
 public static partial class Scenarios
 {
     static void SamePicture(Offscreen off, string name, Action<Canvas> draw, Action<Canvas> recorded)
@@ -133,26 +133,6 @@ public static partial class Scenarios
             True(worst <= 3, $"{name}: worst pixel {worst} of 255");
         }
         dm.Stop();
-    }
-
-    [Scenario("Settings lets two frames wait for the screen, with a buffer to match, after a resize too; other windows keep one")]
-    public static unsafe void SettingsQueueDepth()
-    {
-        Eq(2, SettingsWindow.FrameQueue, "Settings");
-        if (Gfx.D2DDevice == null) Gfx.Init(true);
-        nint h = Win32.CreateWindowExW(Win32.WS_EX_NOREDIRECTIONBITMAP, "Static", "", Win32.WS_POPUP, 0, 0, 200, 100, 0, 0, 0, 0);   // never shown
-        try
-        {
-            foreach (var (queue, buffers) in new[] { (1u, 2u), (2u, 3u) })
-            {
-                using var s = queue == 1 ? new Surface(h, 200, 100) : new Surface(h, 200, 100) { Queue = SettingsWindow.FrameQueue };
-                s.Begin(); s.End();
-                Eq((queue, buffers), s.MadeForTest, "frames waiting, buffers");
-                s.Resize(240, 120); s.Begin(); s.End();
-                Eq((queue, buffers), s.MadeForTest, "after a resize");
-            }
-        }
-        finally { Win32.DestroyWindow(h); }
     }
 
     [Scenario("the log says how a scroll went once it ends (frames, missed refreshes, where the time went), also when Home's one frame a second follows it; a few frames or a lone one say nothing")]

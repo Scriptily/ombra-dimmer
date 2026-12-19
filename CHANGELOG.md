@@ -14,8 +14,6 @@ GitHub release notes.
 - Without a graphics card to draw with (a virtual machine, a missing driver),
   each frame of Settings takes half to a quarter of the time, so scrolling is
   smoother there. Nothing looks different.
-- Scrolling in Settings no longer waits on a second, faster screen. Next to a
-  144 Hz TV, a 120 Hz laptop could miss every other refresh.
 - The log now says when the charger or energy saver switches, when a display is
   slow to answer, and how smoothly Settings drew. A bug report about any of
   these has something to go on.

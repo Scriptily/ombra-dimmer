@@ -29,8 +29,6 @@ public sealed unsafe partial class SettingsWindow
     readonly FrameLog frames = new("settings");
     /// <summary>When the window was asked for, until its first frame shows (how long opening takes, for the log).</summary>
     long openAsked;
-    /// <summary>Frames this window lets wait for the screen (see Surface.Queue).</summary>
-    internal const int FrameQueue = 2;
     Config work;
     float scrollY, scrollTarget, contentH;
     static readonly Dictionary<nint, SettingsWindow> byHwnd = new();
@@ -119,7 +117,7 @@ public sealed unsafe partial class SettingsWindow
         caption = new GlassCaption(hwnd, () => scale, () => dirty = true, "Ombra", canMaximize: true);
         caption.Apply();
         Win32.GetClientRect(hwnd, out var rc);
-        surface = new Surface(hwnd, rc.Width, rc.Height) { Dpi = 96 * scale, Queue = FrameQueue };
+        surface = new Surface(hwnd, rc.Width, rc.Height) { Dpi = 96 * scale };
         Log.I("settings", "window opened");
     }
 
