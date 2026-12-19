@@ -81,6 +81,14 @@ GitHub release notes.
   battery is shorter and had already passed. The wait now starts over when you
   plug in or unplug.
 
+### VirusTotal
+
+1 of 69 security vendors flagged `OmbraSetup.exe` on 2026-12-19. [Full report](https://www.virustotal.com/gui/file/4e745768e5e405971400030308e6e23c321110f477311de6590422b4c6a31605)
+
+- Microsoft: Trojan:Win32/Wacatac.B!ml
+
+The setup isn't code-signed yet, and a new unsigned program often trips a few engines' heuristics. The source and the build are public, and the SHA-256 in the release notes is the file this report covers.
+
 ## [1.2] - 2026-12-14
 
 ### Added
