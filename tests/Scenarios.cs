@@ -28,6 +28,7 @@ public static partial class Scenarios
         if (arrange == null) sys.Add("laptop", "Built-in display", new FakeBrightness(80), true);
         else arrange(sys);
         var cfg = new Config();
+        cfg.Plugged.Bright = cfg.Battery.Bright = null;   // the screen's own level, unless a scenario is about setting it
         configure?.Invoke(cfg);
         cfg.Normalize();
         var dm = new Dimmer(sys, () => cfg, (b, d) => queue?.Invoke(b) ?? new InlineQueue(b), a => a());
@@ -41,7 +42,7 @@ public static partial class Scenarios
 
     // ---- dimming ------------------------------------------------------------------------
 
-    [Scenario("a display dims to its share of the brightness it had, after the wait, gradually")]
+    [Scenario("a display dims to the brightness set, after the wait, gradually")]
     public static void DimsAfterTheWait()
     {
         var r = Desk();
@@ -49,7 +50,7 @@ public static partial class Scenarios
         Eq(80, r.Hw("laptop").Level, "still full just before the wait is up");
         Eq(0, r.Hw("laptop").Sets.Count, "nothing written before then");
         r.Wait(5);
-        Eq(24, r.Hw("laptop").Level, "30% of 80");
+        Eq(30, r.Hw("laptop").Level, "30%");
         Eq(Stage.Dim, r["laptop"].Stage, "stage");
         var sets = r.Hw("laptop").Sets;
         True(sets.Count >= 8, $"a fade, not a jump (only {sets.Count} steps)");
@@ -86,9 +87,9 @@ public static partial class Scenarios
     public static void DeepStage()
     {
         var r = Desk();
-        r.Wait(605);
+        r.Wait(725);
         Eq(Stage.Deep, r["laptop"].Stage, "stage");
-        Eq(8, r.Hw("laptop").Level, "10% of 80");
+        Eq(10, r.Hw("laptop").Level, "10%");
         r.Sys.Click();
         r.Wait(0.5);
         Eq(80, r.Hw("laptop").Level, "back from deep in one go");
@@ -100,7 +101,7 @@ public static partial class Scenarios
         var r = Desk(configure: c => c.Plugged.Deep = false);
         r.Wait(900);
         Eq(Stage.Dim, r["laptop"].Stage, "stage");
-        Eq(24, r.Hw("laptop").Level, "level");
+        Eq(30, r.Hw("laptop").Level, "level");
     }
 
     [Scenario("a level is never rounded to 0 unless 0 is what was asked for")]
@@ -127,7 +128,7 @@ public static partial class Scenarios
         for (int i = 0; i < 30; i++) { r.Sys.MoveTo(2000 + i * 20 % 400, 300 + i * 10 % 200); r.Wait(5); }
         Eq(Stage.Awake, r["monitor"].Stage, "the monitor with the pointer");
         Eq(Stage.Dim, r["laptop"].Stage, "the laptop panel nobody used");
-        Eq(24, r.Hw("laptop").Level, "laptop level");
+        Eq(30, r.Hw("laptop").Level, "laptop level");
     }
 
     [Scenario("typing counts for the display holding the focused window, not the one under the pointer")]
@@ -198,7 +199,7 @@ public static partial class Scenarios
         r.Wait(125);
         var sets = r.Hw("monitor").Sets;
         True(sets.Count <= 7, $"{sets.Count} writes: " + string.Join(",", sets));
-        Eq(18, r.Hw("monitor").Level, "30% of 60");
+        Eq(30, r.Hw("monitor").Level, "30%");
     }
 
     // ---- commands -----------------------------------------------------------------------
@@ -214,7 +215,7 @@ public static partial class Scenarios
         r.Sys.MoveTo(170, 160);
         r.Wait(2.5);
         Eq(Stage.Dim, r["laptop"].Stage, "still dimmed after the grace");
-        Eq(24, r.Hw("laptop").Level, "level");
+        Eq(30, r.Hw("laptop").Level, "level");
         r.Sys.MoveTo(400, 400);
         r.Wait(0.5);
         Eq(80, r.Hw("laptop").Level, "real activity afterwards wakes it");
@@ -257,12 +258,12 @@ public static partial class Scenarios
         var r = Desk(TwoDisplays);
         r.Dm.Preview(0.5);
         r.Wait(0.5);
-        Eq(40, r.Hw("laptop").Level, "laptop at half");
-        Eq(30, r.Hw("monitor").Level, "monitor at half");
+        Eq(50, r.Hw("laptop").Level, "laptop at 50%");
+        Eq(50, r.Hw("monitor").Level, "monitor at 50%");
         r.Dm.Preview(0.25, "monitor");
         r.Wait(0.5);
         Eq(80, r.Hw("laptop").Level, "only the monitor previews now");
-        Eq(15, r.Hw("monitor").Level, "monitor at a quarter");
+        Eq(25, r.Hw("monitor").Level, "monitor at 25%");
         r.Dm.EndPreview();
         r.Wait(0.6);
         Eq(60, r.Hw("monitor").Level, "back");
@@ -291,8 +292,8 @@ public static partial class Scenarios
     public static void Sleep()
     {
         var r = Desk();
-        r.Wait(605);
-        Eq(8, r.Hw("laptop").Level, "deep");
+        r.Wait(725);
+        Eq(10, r.Hw("laptop").Level, "deep");
         r.Dm.Suspending();
         Eq(80, r.Hw("laptop").Level, "back at once, synchronously");
         r.Dm.Resumed();
@@ -306,7 +307,7 @@ public static partial class Scenarios
     {
         var r = Desk(s => { s.Add("laptop", "Built-in display", new FakeBrightness(70), true); s.Add("tv", "Living room TV", null); });
         r.Wait(130);
-        Eq(21, r.Hw("laptop").Level, "dimmed");
+        Eq(30, r.Hw("laptop").Level, "dimmed");
         True(r.Overlay("tv").Darkness > 0.6, "tv overlay dark");
         r.Dm.Stop();
         Eq(70, r.Hw("laptop").Level, "laptop back");
@@ -330,7 +331,7 @@ public static partial class Scenarios
         Eq(0.0, r.Overlay("laptop").Darkness, "and lifts on activity");
         r.Hw("laptop").ReadFails = false;
         r.Wait(125);
-        Eq(24, r.Hw("laptop").Level, "the next time, the hardware works again");
+        Eq(30, r.Hw("laptop").Level, "the next time, the hardware works again");
     }
 
     [Scenario("someone else changing the brightness while dimmed is left alone, not undone")]
@@ -345,7 +346,9 @@ public static partial class Scenarios
         Eq(55, r.Hw("laptop").Level, "the new level stays");
         Eq(null, r["laptop"].Shade.Normal, "the old level is forgotten");
         r.Wait(120);
-        Eq(17, r.Hw("laptop").Level, "the next dim starts from the new level (30% of 55)");
+        Eq(30, r.Hw("laptop").Level, "the next dim");
+        r.Sys.Click(); r.Wait(1);
+        Eq(55, r.Hw("laptop").Level, "comes back to the new level");
     }
 
     [Scenario("brightness left down by a run that died is put back at the next start")]
@@ -356,12 +359,12 @@ public static partial class Scenarios
         Eq(80, Journal.Read()["laptop"], "the level to put back is on disk while dimmed");
         // the process dies here: nothing restores. The panel keeps its low level.
         var hw = r.Hw("laptop");
-        Eq(24, hw.Level, "left dimmed");
+        Eq(30, hw.Level, "left dimmed");
         var r2 = Desk(s => s.Add("laptop", "Built-in display", hw, true), keepJournal: true);
         Eq(80, hw.Level, "put back at start, before anything reads it as normal");
         Eq(0, Journal.Read().Count, "and forgotten");
         r2.Wait(125);
-        Eq(24, hw.Level, "dims from the true level, not the left-over one");
+        Eq(30, hw.Level, "dims from the true level, not the left-over one");
     }
 
     [Scenario("a display unplugged while dimmed is let go; one plugged in is looked at")]
@@ -390,7 +393,7 @@ public static partial class Scenarios
         var o = r.Overlay("tv");
         True(Math.Abs(o.Darkness - 0.7) < 1e-6, $"70% dark at a 30% level, got {o.Darkness}");
         True(o.History.Count > 30, "faded, not jumped");
-        r.Wait(500);
+        r.Wait(600);
         True(Math.Abs(o.Darkness - 0.9) < 1e-6, "90% dark at the deep level");
         r.Sys.Click();
         r.Wait(0.5);
@@ -399,21 +402,10 @@ public static partial class Scenarios
 
     // ---- holds --------------------------------------------------------------------------
 
-    [Scenario("a full-screen window keeps its own display awake, focused or not")]
-    public static void FullscreenHold()
-    {
-        var r = Desk(TwoDisplays, c => c.AwakeForFullscreen = true);
-        r.Sys.Fullscreen.Add(r["monitor"].Info.Monitor);
-        r.Wait(130);
-        Eq(Stage.Awake, r["monitor"].Stage, "the full-screen one");
-        Eq(Hold.Fullscreen, r["monitor"].Hold, "hold");
-        Eq(Stage.Dim, r["laptop"].Stage, "the other one dims");
-    }
-
     [Scenario("a playing video keeps the display it's on awake: the full-screen one, else the focused one")]
     public static void VideoHold()
     {
-        var r = Desk(TwoDisplays, c => c.AwakeForFullscreen = false);
+        var r = Desk(TwoDisplays);
         r.Sys.Video = true;
         r.Sys.Fullscreen.Add(r["monitor"].Info.Monitor);
         r.Sys.Fg = r["laptop"].Info.Monitor;
@@ -466,18 +458,18 @@ public static partial class Scenarios
         r.Sys.Battery = true;
         r.Wait(65);
         Eq(Stage.Dim, r["laptop"].Stage, "a minute on battery");
-        Eq(16, r.Hw("laptop").Level, "20% of 80");
+        Eq(20, r.Hw("laptop").Level, "20%");
         r.Sys.Battery = false;
         r.Sys.Click();
         r.Wait(65);
         Eq(Stage.Awake, r["laptop"].Stage, "plugged in waits two minutes");
         r.Wait(60);
-        Eq(24, r.Hw("laptop").Level, "and dims to 30%");
+        Eq(30, r.Hw("laptop").Level, "and dims to 30%");
     }
 
     // ---- settings -----------------------------------------------------------------------
 
-    [Scenario("settings out of range are pulled back in: the deeper stage later and darker than the first")]
+    [Scenario("settings out of range are pulled back in, the deeper stage darker than the first")]
     public static void ConfigNormalize()
     {
         var c = new Config();
@@ -485,8 +477,8 @@ public static partial class Scenarios
         c.Displays["x"] = new DisplayPrefs { Method = "laser" };
         c.Normalize();
         Eq(Config.MinWait, c.Plugged.DimAfter, "shortest wait");
-        True(c.Plugged.DeepAfter >= c.Plugged.DimAfter + Config.MinGap, "deep comes after");
-        Eq(90, c.Plugged.DimLevel, "dim level");
+        Eq(Config.MinWait, c.Plugged.DeepAfter, "and the deeper one's");
+        Eq(95, c.Plugged.DimLevel, "dim level");
         True(c.Plugged.DeepLevel < c.Plugged.DimLevel, "deep is darker");
         Eq("gentle", c.Fade, "fade");
         Eq("auto", c.Displays["x"].Method, "method");
@@ -563,16 +555,52 @@ public static partial class Scenarios
         Eq(Stage.Dim, r["monitor"].Stage, "a paused video left full screen dims");
     }
 
-    [Scenario("settings saved before version 2 stop keeping a paused full-screen video awake")]
+    [Scenario("settings from before version 3 dim further at the same moment as before, now counted from the first dim; the full-screen setting is gone")]
     public static void OldSettingsMigrate()
     {
         string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json");
-        File.WriteAllText(f, "{ \"Version\": 1, \"AwakeForFullscreen\": true }");
+        File.WriteAllText(f, "{ \"Version\": 2, \"Plugged\": { \"DimAfter\": 120, \"DeepAfter\": 600 }, \"Battery\": { \"DimAfter\": 30, \"DeepAfter\": 600 }, \"AwakeForFullscreen\": true }");
         var c = Config.Load(f);
-        Eq(false, c.AwakeForFullscreen, "off");
-        Eq(2, c.Version, "version");
-        c.AwakeForFullscreen = true; c.Save(f);
-        Eq(true, Config.Load(f).AwakeForFullscreen, "a choice made since is kept");
+        Eq(480.0, c.Plugged.DeepAfter, "2 min, then 8 more: 10 as before");
+        Eq(600.0, c.Battery.DeepAfter, "9.5 min is 10 on the slider");
+        Eq(80, c.Plugged.Bright, "brightness");
+        c.Save(f);
+        Eq(480.0, Config.Load(f).Plugged.DeepAfter, "once, not at every start");
+        True(!File.ReadAllText(f).Contains("Fullscreen"), "gone from the file");
+    }
+
+    [Scenario("the two waits never change each other: the deeper one counts from the first dim, however long that takes")]
+    public static void WaitsAreIndependent()
+    {
+        foreach (double first in new[] { 15.0, 300, 7200 })
+            foreach (double more in new[] { 15.0, 120, 7200 })
+            {
+                var r = Desk(configure: c => { c.Plugged.DimAfter = first; c.Plugged.DeepAfter = more; });
+                Eq((first, more), (r.Cfg.Plugged.DimAfter, r.Cfg.Plugged.DeepAfter), "as set");
+                r.Clock.Advance(first - 2, 0.5); Eq(Stage.Awake, r["laptop"].Stage, $"{first}+{more}: before");
+                r.Clock.Advance(5, 0.05); Eq(Stage.Dim, r["laptop"].Stage, $"{first}+{more}: dimmed");
+                r.Clock.Advance(more - 6, 0.5); Eq(Stage.Dim, r["laptop"].Stage, $"{first}+{more}: not further yet");
+                r.Clock.Advance(8, 0.05); Eq(Stage.Deep, r["laptop"].Stage, $"{first}+{more}: further");
+            }
+    }
+
+    [Scenario("a level is the display's own brightness, whatever it had before (30% of 80% was 24%); one already darker is never made brighter, and comes back to what it had")]
+    public static void LevelsAreTheDisplaysOwn()
+    {
+        foreach (int had in new[] { 100, 80, 55, 31, 30, 20, 10, 5, 0 })
+        {
+            var r = Desk(s => s.Add("laptop", "Built-in display", new FakeBrightness(had), true));
+            r.Wait(130);
+            Eq(Math.Min(had, 30), r.Hw("laptop").Level, $"from {had}%: dimmed");
+            Eq(had <= 30, r["laptop"].Shade.AlreadyDarker, $"from {had}%: says it was darker already");
+            True(r["laptop"].Shade.Level <= 1, $"from {had}%: and isn't shown as brighter");
+            r.Wait(600);
+            Eq(Math.Min(had, 10), r.Hw("laptop").Level, $"from {had}%: further");
+            True(r.Hw("laptop").Sets.All(v => v <= had), $"from {had}%: never brighter on the way");
+            r.Sys.Click(); r.Wait(2);
+            Eq(had, r.Hw("laptop").Level, $"from {had}%: back");
+            Eq(null, r["laptop"].Shade.Normal, $"from {had}%: confirmed");
+        }
     }
 
     [Scenario("settings survive a save and load, every display's own settings included")]
@@ -581,7 +609,7 @@ public static partial class Scenarios
         string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json");
         var c = new Config { Fade = "quick", EachDisplayOnItsOwn = false };
         c.Prefs("a").Dim = false; c.Prefs("b").Method = "overlay";
-        c.Battery.DimLevel = 15; c.SetBrightness = true; c.Battery.Bright = 55;
+        c.Battery.DimLevel = 15; c.Battery.Bright = 55; c.Plugged.Bright = null;
         c.Save(f);
         var d = Config.Load(f);
         Eq(null, d.AllDisplays, "the old setting isn't written back");
@@ -590,7 +618,7 @@ public static partial class Scenarios
         Eq("overlay", d.Prefs("b").Method, "b");
         Eq(15, d.Battery.DimLevel, "battery level");
         Eq(55, d.Bright(true), "brightness on battery");
-        Eq(null, d.Bright(false), "none chosen while plugged in");
+        Eq(null, d.Bright(false), "left alone while plugged in");
         Eq(false, d.EachDisplayOnItsOwn, "each on its own");
     }
 
@@ -599,9 +627,9 @@ public static partial class Scenarios
     [Scenario("a panel with coarse brightness steps keeps dimming: its rounding isn't someone else's change")]
     public static void CoarseStepsKeepDimming()
     {
-        var r = Desk(s => s.Add("laptop", "Built-in display", new FakeBrightness(80) { Steps = 10 }, true));
+        var r = Desk(s => s.Add("laptop", "Built-in display", new FakeBrightness(80) { Steps = 20 }, true));
         r.Wait(125);
-        Eq(20, r.Hw("laptop").Level, "24% rounded down to the panel's 20%");
+        Eq(20, r.Hw("laptop").Level, "30% rounded down to the panel's 20%");
         r.Wait(60);
         Eq(Stage.Dim, r["laptop"].Stage, "still dimmed a minute later");
         Eq(20, r.Hw("laptop").Level, "and still at its step");
@@ -663,7 +691,7 @@ public static partial class Scenarios
         for (int i = 0; i < 130; i++) { r.Sys.MoveTo(2000 + i % 2 * 40, 300); r.Wait(5); }
         Eq("DDC/CI", r["monitor"].Shade.HardwareKind, "found on a later look");
         r.Wait(125);
-        Eq(18, r.Hw("monitor").Level, "and dimmed through it");
+        Eq(30, r.Hw("monitor").Level, "and dimmed through it");
     }
 
     [Scenario("a display unplugged while dimmed, that couldn't be put back then, is put back when it returns")]
@@ -677,7 +705,7 @@ public static partial class Scenarios
         r.Sys.Desk.RemoveAll(d => d.info.Key == "monitor");
         r.Dm.Refresh();
         r.Wait(1);
-        Eq(18, mon.Level, "still dimmed, as it left");
+        Eq(30, mon.Level, "still dimmed, as it left");
         Eq(60, Journal.Read()["monitor"], "the level to put back is kept");
         mon.SetFails = false;
         r.Sys.Desk.Add((info, mon));
@@ -745,17 +773,6 @@ public static partial class Scenarios
         r.Wait(200);
         Eq(Hold.Video, r["laptop"].Hold, "and the video holds it again");
         Eq(Stage.Dim, r["monitor"].Stage, "the monitor nobody touched stays dimmed");
-    }
-
-    [Scenario("the deeper wait pushed below the first lands on the next step, not an odd number")]
-    public static void DeepAfterSnaps()
-    {
-        var p = new Profile { DimAfter = 600, DeepAfter = 300 };
-        p.Normalize();
-        Eq(900.0, p.DeepAfter, "the step after 10 min");
-        p = new Profile { DimAfter = 7200, DeepAfter = 60 };
-        p.Normalize();
-        Eq(7260.0, p.DeepAfter, "past the last step: a minute later");
     }
 
     // ---- the setup wizard ---------------------------------------------------------------

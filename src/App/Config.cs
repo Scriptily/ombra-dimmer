@@ -3,35 +3,39 @@ using System.Text.Json.Serialization;
 
 namespace Ombra.App;
 
-/// <summary>How long until a display dims, and how far, for one power source.</summary>
+/// <summary>How bright the laptop's screen is, how long until a display dims, and how far, for one power source.</summary>
 public sealed class Profile
 {
+    /// <summary>The laptop screen's brightness on this power source, set at start and when the charger goes in or out; null leaves it alone.</summary>
+    public int? Bright { get; set; } = 80;
     /// <summary>Seconds of no activity before the display dims.</summary>
     public double DimAfter { get; set; } = 120;
-    /// <summary>Dimmed brightness, in percent of the brightness it had (30 = a third as bright).</summary>
+    /// <summary>Dimmed brightness, in percent: the display's own brightness, not a share of what it had.</summary>
     public int DimLevel { get; set; } = 30;
     /// <summary>A second, deeper stage after a longer wait.</summary>
     public bool Deep { get; set; } = true;
-    /// <summary>Seconds of no activity, counted from the last activity (not from the first dim), before the deeper stage.</summary>
+    /// <summary>Seconds from the first dim to the deeper stage.</summary>
     public double DeepAfter { get; set; } = 600;
     public int DeepLevel { get; set; } = 10;
-    /// <summary>The laptop screen's own brightness on this power source (see <see cref="Config.SetBrightness"/>); null until chosen.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? Bright { get; set; }
 
     public Profile Clone() => (Profile)MemberwiseClone();
+
+    /// <summary>The least two levels differ by: any closer, and the darker one isn't a step of its own.</summary>
+    public const int Step = 5;
 
     public void Normalize()
     {
         DimAfter = Math.Clamp(double.IsFinite(DimAfter) ? DimAfter : 120, Config.MinWait, Config.MaxWait);
-        if (!double.IsFinite(DeepAfter)) DeepAfter = 600;
-        // pushed below the first wait: the next step of the slider after it, not an odd "2.2 min"
-        if (DeepAfter < DimAfter + Config.MinGap) DeepAfter = Config.WaitStops.FirstOrDefault(s => s >= DimAfter + Config.MinGap, DimAfter + 60);
-        DeepAfter = Math.Min(DeepAfter, Config.MaxWait + Config.MinGap);
-        DimLevel = Math.Clamp(DimLevel, 5, 90);
-        // the deeper stage is darker than the first, or it isn't a deeper stage
-        DeepLevel = Math.Clamp(DeepLevel, 0, Math.Max(0, DimLevel - 5));
-        if (Bright is int b) Bright = Math.Clamp(b, 5, 100);   // never a black screen
+        DeepAfter = Math.Clamp(double.IsFinite(DeepAfter) ? DeepAfter : 600, Config.MinWait, Config.MaxWait);
+        if (Bright is int b) Bright = Math.Clamp(b, 2 * Step, 100);   // never a black screen, and room below it for both stages
+        Fit(100);
+    }
+
+    /// <summary>Each level at least a step darker than the one before it: <paramref name="full"/>, the first stage, the deeper one.</summary>
+    public void Fit(int full)
+    {
+        DimLevel = Math.Clamp(DimLevel, Step, Math.Max(Step, full - Step));
+        DeepLevel = Math.Clamp(DeepLevel, 0, DimLevel - Step);
     }
 }
 
@@ -52,20 +56,15 @@ public sealed class DisplayPrefs
 /// </summary>
 public sealed class Config
 {
-    public const double MinWait = 10, MaxWait = 4 * 3600, MinGap = 10;
+    public const double MinWait = 10, MaxWait = 4 * 3600;
     /// <summary>The waits the settings offer, in seconds.</summary>
     public static readonly double[] WaitStops = { 15, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200 };
 
-    public int Version { get; set; } = 2;
+    public int Version { get; set; } = 3;
     /// <summary>Plugged in, or always when there's no battery or <see cref="UseBatteryProfile"/> is off.</summary>
     public Profile Plugged { get; set; } = new();
     public Profile Battery { get; set; } = new() { DimAfter = 60, DimLevel = 20, DeepAfter = 300, DeepLevel = 5 };
     public bool UseBatteryProfile { get; set; } = true;
-    /// <summary>
-    /// Set the laptop screen's brightness when the charger goes in or out. Windows keeps a level for each too, but
-    /// writes both whenever an app sets the brightness, so with Ombra dimming they end up the same.
-    /// </summary>
-    public bool SetBrightness { get; set; }
     /// <summary>"gentle", "quick" or "none": how dimming fades out. Waking always fades in quickly.</summary>
     public string Fade { get; set; } = "gentle";
     /// <summary>Only read from settings saved before each display had its own switch (then: "dim all of them").</summary>
@@ -74,20 +73,18 @@ public sealed class Config
     public Dictionary<string, DisplayPrefs> Displays { get; set; } = new();
     /// <summary>Activity on one display doesn't keep the others awake.</summary>
     public bool EachDisplayOnItsOwn { get; set; } = true;
-    /// <summary>
-    /// Keep a display awake while anything full screen fills it, even with nothing playing. Off by default: a
-    /// playing video or a game already asks Windows to keep the screen on (<see cref="AwakeForVideo"/>), and a
-    /// paused video left full screen is exactly what wears an OLED screen.
-    /// </summary>
-    public bool AwakeForFullscreen { get; set; }
+    /// <summary>Keep a display awake while a video or game plays on it. A paused one doesn't count: left on, it's what wears an OLED screen.</summary>
     public bool AwakeForVideo { get; set; } = true;
     public bool StartWithWindows { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
 
     public Profile Active(bool onBattery) => onBattery && UseBatteryProfile ? Battery : Plugged;
 
-    /// <summary>The brightness the laptop's screen should have on this power source, or null to leave it alone.</summary>
-    public int? Bright(bool? onBattery) => !SetBrightness || !UseBatteryProfile || onBattery is not bool b ? null : (b ? Battery : Plugged).Bright;
+    /// <summary>
+    /// The brightness the laptop's screen should have on this power source, or null to leave it alone. Windows keeps one
+    /// for each too, but writes both whenever an app sets the brightness, so with Ombra dimming they end up the same.
+    /// </summary>
+    public int? Bright(bool? onBattery) => onBattery is bool b ? Active(b).Bright : null;
 
     [JsonIgnore] public double FadeOutSeconds => Fade switch { "none" => 0, "quick" => 0.6, _ => 2.0 };
     public const double FadeInSeconds = 0.25;
@@ -113,8 +110,16 @@ public sealed class Config
     public void Normalize()
     {
         Plugged ??= new(); Battery ??= new();
-        // settings from before version 2 kept a paused full-screen video awake by default
-        if (Version < 2) { AwakeForFullscreen = false; Version = 2; }
+        // before version 3 the deeper wait was counted from the last activity, not from the first dim
+        if (Version < 3)
+        {
+            foreach (var p in new[] { Plugged, Battery })
+            {
+                double after = Math.Max(MinWait, p.DeepAfter - p.DimAfter), near = WaitStops.MinBy(s => Math.Abs(s - after));
+                p.DeepAfter = Math.Abs(near - after) <= after * 0.1 ? near : after;   // 10 min less 30 s is 10 min on the slider, not 9.5
+            }
+            Version = 3;
+        }
         // "dim all displays" became a switch on each display: all of them on, as it was
         Displays ??= new();
         if (AllDisplays == true) foreach (var p in Displays.Values) if (p != null) p.Dim = true;

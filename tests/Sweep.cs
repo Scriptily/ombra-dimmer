@@ -74,10 +74,9 @@ public static partial class Scenarios
         var c = new Config
         {
             Plugged = P(), Battery = P(),
-            UseBatteryProfile = r.Next(2) == 0, SetBrightness = r.Next(2) == 0,
+            UseBatteryProfile = r.Next(2) == 0,
             Fade = new[] { "gentle", "quick", "none" }[r.Next(3)],
             EachDisplayOnItsOwn = r.Next(2) == 0,
-            AwakeForFullscreen = r.Next(2) == 0,
             AwakeForVideo = r.Next(2) == 0,
             StartWithWindows = r.Next(2) == 0,
             AutoUpdate = r.Next(2) == 0,
@@ -90,9 +89,9 @@ public static partial class Scenarios
 
     static string Differs(Config c)
     {
-        string Pr(Profile p) => $"{(c.SetBrightness && p.Bright != null ? $"at {p.Bright}%, " : "")}{p.DimAfter:0}s->{p.DimLevel}%" + (p.Deep ? $", {p.DeepAfter:0}s->{p.DeepLevel}%" : "");
+        string Pr(Profile p) => $"{(p.Bright != null ? $"at {p.Bright}%, " : "")}{p.DimAfter:0}s->{p.DimLevel}%" + (p.Deep ? $", {p.DeepAfter:0}s more->{p.DeepLevel}%" : "");
         return $"plugged {Pr(c.Plugged)}; battery {Pr(c.Battery)} (used: {c.UseBatteryProfile}); fade {c.Fade}; own {c.EachDisplayOnItsOwn}; " +
-            $"fullscreen {c.AwakeForFullscreen}; video {c.AwakeForVideo}; " +
+            $"video {c.AwakeForVideo}; " +
             string.Join(", ", c.Displays.Select(kv => $"{kv.Key} {(kv.Value.Dim ? "on" : "off")} {kv.Value.Method}"));
     }
 
@@ -230,7 +229,7 @@ public static partial class Scenarios
             void Chosen()
             {
                 offSince.Clear();
-                if (cfg.SetBrightness && cfg.UseBatteryProfile && Active().Bright is int b) levels["laptop"] = b;
+                if (Active().Bright is int b) levels["laptop"] = b;
             }
 
             at("start"); Chosen(); Run(1); Pages();
@@ -245,12 +244,12 @@ public static partial class Scenarios
             Run(4 + cfg.FadeOutSeconds, 0.05);
             foreach (var k in SweepKeys)
             {
-                bool should = Dims(k) && !(p.Deep && p.DeepAfter <= p.DimAfter + 4);
+                bool should = Dims(k) && !(p.Deep && p.DeepAfter <= 4);
                 if (Dims(k) && D(k).Stage == Stage.Awake) throw new Exception($"{k} is switched on but didn't dim after {p.DimAfter:0} s");
                 if (should && hw[k] != null && cfg.Prefs(k).Method == "auto")
                 {
-                    int want = (int)Math.Round(levels[k] * p.DimLevel / 100.0, MidpointRounding.AwayFromZero);
-                    if (Math.Abs(hw[k].Level - want) > 1) throw new Exception($"{k} dimmed to {hw[k].Level}, not {p.DimLevel}% of {levels[k]} ({want}): the {(sys.OnBattery == true ? "battery" : "plugged-in")} settings");
+                    int want = Math.Min(levels[k], p.DimLevel);
+                    if (Math.Abs(hw[k].Level - want) > 1) throw new Exception($"{k} dimmed to {hw[k].Level}, not to {want} (from {levels[k]}, set to {p.DimLevel}%): the {(sys.OnBattery == true ? "battery" : "plugged-in")} settings");
                 }
             }
             Pages();
@@ -260,7 +259,7 @@ public static partial class Scenarios
             if (p.Deep)
             {
                 at("deeper"); sys.Click(); Run(0.5);
-                Run(p.DeepAfter + 3 + cfg.FadeOutSeconds, 0.25);
+                Run(p.DimAfter + p.DeepAfter + 3 + cfg.FadeOutSeconds, 0.25);
                 foreach (var k in SweepKeys) if (Dims(k) && D(k).Stage != Stage.Deep) throw new Exception($"{k} isn't in the deeper stage after {p.DeepAfter:0} s ({D(k).Stage})");
                 Pages();
                 at("wake from deeper"); WakeAll(); AllBack("after the deeper stage");
@@ -327,7 +326,7 @@ public static partial class Scenarios
         win.OpenForTest();
         using var off = new Offscreen(880, 660);
         void Draw() { off.Draw(ctx => win.DrawForTest(ctx, 880, 660)); win.UxForTest.Step(1 / 60.0); }
-        // "Each display on its own" has one, at the foot of the Displays page
+        // "Videos and games" has one, at the foot of the Displays page
         win.GoTo("Displays"); Draw(); Draw(); win.ScrollForTest(2000); for (int i = 0; i < 40; i++) Draw();
         var help = win.UxForTest.Zones.FirstOrDefault(z => z.Id.StartsWith("help:") && z.Id != "help:dismiss");
         True(help != null, "the Displays page has a \"?\" (zones: " + string.Join(" ", win.UxForTest.Zones.Select(z => z.Id)) + ")");

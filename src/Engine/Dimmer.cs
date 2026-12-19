@@ -6,7 +6,7 @@ namespace Ombra.Engine;
 public enum Stage { Awake, Dim, Deep }
 
 /// <summary>Why a display isn't counting down right now.</summary>
-public enum Hold { None, Off, Paused, Locked, Fullscreen, Video, Probing, Preview }
+public enum Hold { None, Off, Paused, Locked, Video, Probing, Preview }
 
 /// <summary>A connected display and where it stands.</summary>
 public sealed class DisplayState
@@ -18,7 +18,7 @@ public sealed class DisplayState
     public Stage Stage;
     public Hold Hold;
     public bool Probed;
-    /// <summary>"Dim now" put it down: a video or full-screen hold doesn't lift it again, only activity on it does.</summary>
+    /// <summary>"Dim now" put it down: a playing video doesn't lift it again, only activity on it does.</summary>
     public bool Forced;
     /// <summary>Seconds until it dims, or null when it won't (held, or already dimmed).</summary>
     public double? DimsIn;
@@ -293,24 +293,24 @@ public sealed class Dimmer
 
     void SetBrightness(Config c)
     {
-        int? want = c.Bright(power.battery);
-        if (want is not int level) { brightFor.Clear(); return; }
-        var now = (power.battery == true, level);
+        // nothing to switch between without a battery (an all-in-one PC's screen is left to its owner)
+        if (!sys.HasBattery || c.Bright(power.battery) is not int level) { brightFor.Clear(); return; }
+        var now = (battery: power.battery == true, level);
         foreach (var d in Displays)
         {
             if (!d.Info.Internal || !d.Probed || !d.Shade.HasHardware) continue;
-            if (brightFor.TryGetValue(d.Info.Key, out var was) && was == now) continue;
+            bool known = brightFor.TryGetValue(d.Info.Key, out var was);
+            if (known && was == now) continue;
             brightFor[d.Info.Key] = now;
-            Log.I("dimmer", $"{d.Info.Name}: brightness set to {level}%, as chosen for {(now.Item1 ? "battery" : "plugged in")}");
-            d.Shade.SetNormal(level);
+            Log.I("dimmer", $"{d.Info.Name}: brightness {level}%, as chosen for {(now.battery ? "battery" : "plugged in")}");
+            // a slider moved up is someone's wish; the battery's level arriving while energy saver holds it lower isn't
+            d.Shade.SetNormal(level, mayRaise: !(power.saver && now.battery) || (known && was.battery == now.battery));
         }
     }
 
-    DisplayState Panel => Displays.FirstOrDefault(d => d.Info.Internal && d.Shade.HasHardware);
+    DisplayState Panel => Displays.FirstOrDefault(d => d.Info.Internal && (d.Shade.HasHardware || !d.Probed));
     /// <summary>There's a laptop screen here whose brightness can be set.</summary>
     public bool HasPanel => Panel != null;
-    /// <summary>The laptop screen's own brightness now (null if there's none to read).</summary>
-    public void ReadPanel(Action<int?> done) { if (Panel is { } p) p.Shade.ReadNormal(done); else done(null); }
     /// <summary>Shows a brightness on the laptop's screen while its slider is dragged.</summary>
     public void TryPanel(int level) => Panel?.Shade.SetNormal(level);
 
@@ -365,13 +365,12 @@ public sealed class Dimmer
             else if (Locked) hold = Hold.Locked;
             else if (paused) hold = Hold.Paused;
             else if (!d.Probed) hold = Hold.Probing;
-            else if (c.AwakeForFullscreen && fullscreen.Contains(d.Info.Monitor) && !d.Forced) hold = Hold.Fullscreen;
             else if (video.Contains(d.Info.Monitor) && !d.Forced) hold = Hold.Video;
             // held displays count as active, so when the hold ends the countdown starts from the beginning
             if (hold != Hold.None) d.LastActive = now;
             double idle = now - d.LastActive;
             var stage = hold != Hold.None ? Stage.Awake
-                : prof.Deep && idle >= prof.DeepAfter ? Stage.Deep
+                : prof.Deep && idle >= prof.DimAfter + prof.DeepAfter ? Stage.Deep
                 : idle >= prof.DimAfter ? Stage.Dim : Stage.Awake;
             // plugging in brought another display back (the longer wait isn't up yet): someone's there, so that wait
             // starts now. It went on from before, and the display dimmed again seconds later

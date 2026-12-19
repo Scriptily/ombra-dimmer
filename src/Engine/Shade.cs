@@ -22,7 +22,7 @@ public interface IHardwareQueue : IDisposable
 ///
 /// With the display's own brightness control it fades the brightness itself, from the level the display
 /// had (read first: it never ramps from a guess, so a display that can't be read is never stepped down
-/// from a made-up level) to that level times the dim fraction, and back. Without one, or when that read
+/// from a made-up level) to the dimmed one, and back. Without one, or when that read
 /// fails, it fades a black overlay instead. Both are animated by the same eased curve.
 /// </summary>
 public sealed class Shade : IDisposable
@@ -49,9 +49,18 @@ public sealed class Shade : IDisposable
     /// <summary>A read this slow means the display isn't answering (a hung DDC/CI bus, a dock): the overlay steps in.</summary>
     public const double ReadTimeout = 3.0;
 
-    /// <summary>The level being shown, 1 = as bright as it was, 0.3 = a third.</summary>
+    /// <summary>The level being shown, as a share of the display's own: 1 = as bright as it was, 0.3 = a third.</summary>
     public double Level { get; private set; } = 1;
+    /// <summary>The brightness asked for, of all the display can do (0.3 = at 30%); 1 = its own, not dimmed.</summary>
     public double Target { get; private set; } = 1;
+    /// <summary>The <see cref="Level"/> that gives <see cref="Target"/>: at 80%, dimming to 30% takes it to 0.375.</summary>
+    double goal = 1;
+
+    /// <summary>A display already darker than the level asked for stays as it is: dimming never makes one brighter.</summary>
+    double Share(double target) => target >= 1 ? 1 : viaHardware && Normal is int n ? n <= 0 ? 1 : Math.Min(1, target * 100 / n) : target;
+
+    /// <summary>Its own brightness is already at or below the level asked for: dimming left it as it is.</summary>
+    public bool AlreadyDarker => Target < 1 && viaHardware && Normal != null && goal >= 1;
     /// <summary>The brightness to go back to, while the hardware is turned down.</summary>
     public int? Normal { get; private set; }
     /// <summary>Overlay or hardware: which one this shade is currently darkening (decided when a dim starts).</summary>
@@ -94,47 +103,53 @@ public sealed class Shade : IDisposable
     public const double ChosenCheck = 2.0;
 
     /// <summary>
-    /// The display's own brightness from now on: set at once while it's awake, and what a dimmed one is dimmed from
-    /// and comes back to.
+    /// The display's own brightness from now on: set at once while it's awake, and what a dimmed one comes back to.
     /// </summary>
-    public void SetNormal(int level)
+    /// <param name="mayRaise">false: only if that's darker (energy saver has turned it down, to save power)</param>
+    public void SetNormal(int level, bool mayRaise = true)
     {
         if (hw == null) return;
         Ui.Cancel(ref chosenTimer);
+        int token = ++chosenToken;
         if (Normal == null && reading) { chosen = level; return; }
-        if (viaHardware && Normal != null)
+        if (viaHardware && Normal is int was)
         {
+            if (!mayRaise && level > was) return;
             Normal = level;
             Journal.Set(Info.Key, level);
-            if (reading || animTimer != 0) return;   // the fade's next step goes by it
+            // as bright as it is this moment, as a share of the new level
+            double Same(double share) => Math.Min(1, share * was / level);
+            if (reading) { Level = Same(Level); return; }
+            if (animTimer != 0) { fadeFrom = Same(fadeFrom); goal = Share(Target); return; }   // the fade's next step goes by it
             Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
             settled = -1;
+            Level = goal = Share(Target);
             Apply(true);
             Arrived();
             return;
         }
         var q = hw;
-        q.Set(level);
-        // Windows brings back a level of its own as the charger switches, sometimes after this one
-        chosenTimer = Ui.After(ChosenCheck, () =>
+        q.Read(now =>
         {
-            chosenTimer = 0;
-            if (hw != q || Normal != null || reading || !PowerJustChanged()) return;
-            q.Read(v =>
+            if (hw != q || token != chosenToken) return;   // a newer choice
+            if (Normal != null || reading) { SetNormal(level, mayRaise); return; }   // it started dimming meanwhile
+            if (now != level && (mayRaise || now is not int at || at > level)) q.Set(level);
+            // Windows brings back a level of its own as the charger switches, sometimes after this one
+            chosenTimer = Ui.After(ChosenCheck, () =>
             {
-                // energy saver turning it down is Windows saving power, not a level to fight
-                if (hw != q || Normal != null || reading || EnergySaver() || v is not int got || Math.Abs(got - level) < DriftTolerance) return;
-                Log.I("shade", $"{Info.Name}: Windows set it to {got}% with the power change; {level}% again");
-                q.Set(level);
+                chosenTimer = 0;
+                if (hw != q || Normal != null || reading || !PowerJustChanged()) return;
+                q.Read(v =>
+                {
+                    // energy saver turning it down is Windows saving power, not a level to fight
+                    if (hw != q || token != chosenToken || Normal != null || reading || EnergySaver() || v is not int got || Math.Abs(got - level) < DriftTolerance) return;
+                    Log.I("shade", $"{Info.Name}: Windows set it to {got}% with the power change; {level}% again");
+                    q.Set(level);
+                });
             });
         });
     }
-
-    /// <summary>The display's own brightness now, not what it's dimmed to; null if it can't be read.</summary>
-    public void ReadNormal(Action<int?> done)
-    {
-        if (Normal != null || hw == null) done(Normal); else hw.Read(done);
-    }
+    int chosenToken;
 
     void SetChosen() { if (chosen is int c) { chosen = null; hw?.Set(c); } }
 
@@ -151,11 +166,11 @@ public sealed class Shade : IDisposable
     public bool HasHardware => hw != null;
     public bool Dimmed => Target < 1 || Level < 1;
 
-    /// <summary>Fade to <paramref name="fraction"/> of full over <paramref name="seconds"/>.</summary>
+    /// <summary>Fade to a brightness (0.3 = 30%; 1 = the display's own) over <paramref name="seconds"/>.</summary>
     public void To(double fraction, double seconds)
     {
         fraction = Math.Clamp(fraction, 0, 1);
-        if (fraction == Target && (animTimer != 0 || reading || Level == fraction)) return;
+        if (fraction == Target && (animTimer != 0 || reading || Level == goal)) return;
         if (fraction >= 1 && viaHardware && Normal != null && hw != null && !reading && animTimer == 0)
         {
             // Coming back: what is the display at now? If someone changed it while it was dimmed (Windows'
@@ -233,7 +248,7 @@ public sealed class Shade : IDisposable
 
     void StartFade(double to, double seconds)
     {
-        Target = to;
+        Target = to; goal = Share(to);
         fadeFrom = Level; fadeStart = Ui.Clock.Now; fadeDur = Math.Max(0, seconds); settled = -1; fadeSteps = 0;
         Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
         if (animTimer == 0) Animate(); else { Ui.Cancel(ref animTimer); Animate(); }
@@ -250,8 +265,8 @@ public sealed class Shade : IDisposable
         double t = fadeDur <= 0 ? 1 : Math.Clamp((Ui.Clock.Now - fadeStart) / fadeDur, 0, 1);
         // slow in, slow out
         double e = -(Math.Cos(Math.PI * t) - 1) / 2;
-        Level = fadeFrom + (Target - fadeFrom) * e;
-        if (t >= 1) Level = Target;
+        Level = fadeFrom + (goal - fadeFrom) * e;
+        if (t >= 1) Level = goal;
         Apply(t >= 1);
         fadeSteps++;
         if (t < 1) animTimer = Ui.After(StepInterval, Animate);
@@ -288,7 +303,7 @@ public sealed class Shade : IDisposable
 
     void Arrived()
     {
-        if (Level >= 1)
+        if (Target >= 1)
         {
             if (viaHardware && Normal is int n && hw != null)
             {
@@ -345,7 +360,7 @@ public sealed class Shade : IDisposable
                 Journal.Set(Info.Key, null);
                 Normal = null; lastSet = -1; viaHardware = false; hwIgnored = true;
                 double keep = Target;
-                Level = Target = 1;
+                Level = Target = goal = 1;
                 To(keep, 0.4);
                 return;
             }
@@ -399,7 +414,7 @@ public sealed class Shade : IDisposable
         Log.I("shade", $"{Info.Name}: brightness changed to {got}% by something else while dimmed; leaving it there");
         if (Normal != null) Journal.PutBack(Info.Key, got);
         Normal = null; lastSet = -1; viaHardware = false; settled = -1;
-        Level = Target = 1;
+        Level = Target = goal = 1;
         Changed?.Invoke(this);
         Drifted?.Invoke(this, got);
     }
@@ -419,7 +434,7 @@ public sealed class Shade : IDisposable
         }
         overlay?.SetDarkness(0);
         Normal = null; lastSet = -1; viaHardware = false;
-        Level = Target = 1;
+        Level = Target = goal = 1;
         Changed?.Invoke(this);
     }
 

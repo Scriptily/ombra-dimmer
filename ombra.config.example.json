@@ -1,6 +1,7 @@
 {
-  "Version": 2,
+  "Version": 3,
   "Plugged": {
+    "Bright": 80,
     "DimAfter": 120,
     "DimLevel": 30,
     "Deep": true,
@@ -8,6 +9,7 @@
     "DeepLevel": 10
   },
   "Battery": {
+    "Bright": 80,
     "DimAfter": 60,
     "DimLevel": 20,
     "Deep": true,
@@ -15,12 +17,10 @@
     "DeepLevel": 5
   },
   "UseBatteryProfile": true,
-  "SetBrightness": false,
   "Fade": "gentle",
   "AllDisplays": true,
   "Displays": {},
   "EachDisplayOnItsOwn": true,
-  "AwakeForFullscreen": false,
   "AwakeForVideo": true,
   "StartWithWindows": true,
   "AutoUpdate": true

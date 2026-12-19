@@ -11,17 +11,29 @@ GitHub release notes.
 
 ### Added
 
-- A laptop's screen can have one brightness on battery and another plugged in.
-  Turn on "Set the laptop's brightness" in Settings -> Dimming, and Ombra
-  switches between them when you plug in or unplug.
+- Settings -> Dimming has a brightness slider for a laptop's screen, one for
+  plugged in and one for on battery. Ombra sets it when you plug in or unplug,
+  and when it starts. Both begin at 80%.
 
 ### Changed
 
+- "Dim to 30%" now means 30% brightness. It used to mean 30% of the brightness
+  the display had, so a screen at 80% went down to 24%. Your numbers stay the
+  same, so displays may dim a little less than before. A display that's
+  already darker than the level you chose stays as it is.
+- The settings for plugged in and on battery are both on the Dimming page, one
+  below the other, so there's no switching between them.
+- "Dim further after" counts from the moment a display dims, so changing one
+  wait never changes the other. Your settings are converted. Its last stop is
+  Never, which replaces the on/off switch.
 - Plugging in the charger wakes a dimmed laptop screen, even while you work on
   another display.
-- "Each display on its own" in Settings -> Displays is now "Working on one
-  display", with both choices spelled out: keep only that one awake, or all of
-  them. It works as before.
+- "Each display on its own" is now "Keep all displays awake together", and
+  works the other way around: off, a display you aren't using dims while you
+  work on another.
+- Settings only shows what applies to your PC. One without a battery has no
+  battery settings, and one with a single display has no settings about the
+  others.
 - Without a graphics card to draw with (a virtual machine, a missing driver),
   each frame of Settings takes half to a quarter of the time, so scrolling is
   smoother there. Nothing looks different.
@@ -31,6 +43,12 @@ GitHub release notes.
 - The log now says when the charger or energy saver switches, when a display is
   slow to answer, and how smoothly Settings drew. A bug report about any of
   these has something to go on.
+
+### Removed
+
+- The "Anything full screen" setting. "Videos and games" covers them in a
+  window and full screen. A paused video no longer has a way to keep its
+  display awake.
 
 ### Fixed
 

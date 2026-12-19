@@ -666,20 +666,21 @@ public sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>A slider over a list of stops (times are easier to pick from 15 s, 30 s, 1 min, ... than from a straight line).</summary>
-    void Stops(Layout L, string id, string title, string sub, double value, double[] stops, Func<double, string> fmt, Action<double> set, Action<double, bool> dragging = null, string help = null)
+    void Stops(Layout L, string id, string title, string sub, double value, double[] stops, Func<double, string> fmt, Action<double> set, Action<double, bool> dragging = null, string help = null, double max = double.PositiveInfinity)
     {
         float tw = Math.Clamp(L.W - 20 - 64 - 14 - 24 - 230, 110, 220);
         var b = LabeledRow(L, id, title, sub, 20 + 64 + 14 + tw + 24, 52, help);
         var track = new Box(b.Right - 20 - 64 - 14 - tw, b.CY - 8, tw, 16);
         int at = 0;
         for (int i = 1; i < stops.Length; i++) if (Math.Abs(stops[i] - value) < Math.Abs(stops[at] - value)) at = i;
+        int last = Math.Max(0, Array.FindLastIndex(stops, s => s <= max));
         ux.Slider("s:" + id, track, stops.Length < 2 ? 0 : at / (float)(stops.Length - 1), (v, fin) =>
         {
             double nv = stops[(int)Math.Round(v * (stops.Length - 1))];
             set(nv);
             dragging?.Invoke(nv, fin);
             if (fin) Changed(); else { work.Normalize(); dirty = true; }
-        }, Accent, 4, true);
+        }, Accent, 4, true, stops.Length < 2 ? 1 : last / (float)(stops.Length - 1));
         canvas.Text(fmt(value), new Box(b.Right - 20 - 64, b.Y, 64, b.H), 12.5f, Col.White.A(0.85f), FontWeight.SemiBold, HAlign.Right);
     }
 
@@ -762,12 +763,12 @@ public sealed unsafe partial class SettingsWindow
             Hold.Off => ("Not dimmed", Col.White.A(0.35f)),
             Hold.Paused => ("Paused", Amber),
             Hold.Locked => ("Locked", Amber),
-            Hold.Fullscreen => ("Awake for a full-screen app", Amber),
             Hold.Video => ("Awake for a video", Amber),
             Hold.Probing => ("Checking the display", Col.White.A(0.35f)),
             Hold.Preview => ($"Previewing {d.Shade.Target * 100:0}%", Blue),
             _ => d.Stage switch
             {
+                not Stage.Awake when d.Shade.AlreadyDarker => ($"Already at {d.Shade.Normal}%", Blue),
                 Stage.Dim => ($"Dimmed to {prof.DimLevel}%", Blue),
                 Stage.Deep => ($"Dimmed to {prof.DeepLevel}%", Violet),
                 _ => d.DimsIn is double s ? ($"Dims in {Countdown(s)}", Green) : ("Awake", Green),
@@ -790,7 +791,7 @@ public sealed unsafe partial class SettingsWindow
         canvas.Text(headline, new Box(L.X, L.Y, L.W, 36), 26, Col.White, FontWeight.SemiBold);
         L.Y += 38;
         string when = app.Sys.HasBattery && work.UseBatteryProfile ? (app.Sys.OnBattery == true ? "On battery, " : "Plugged in, ") : "";
-        string sum = $"{when}{(when.Length > 0 ? "dims" : "Dims")} to {prof.DimLevel}% after {Minutes(prof.DimAfter)}" + (prof.Deep ? $", and to {prof.DeepLevel}% after {Minutes(prof.DeepAfter)}" : "");
+        string sum = $"{when}{(when.Length > 0 ? "dims" : "Dims")} to {prof.DimLevel}% after {Minutes(prof.DimAfter)}" + (prof.Deep ? $", then to {prof.DeepLevel}% after another {Minutes(prof.DeepAfter)}" : "");
         canvas.Text(sum, new Box(L.X, L.Y, L.W, 20), 13, Col.White.A(0.55f), FontWeight.Normal);
         L.Y += 40;
 
@@ -896,10 +897,13 @@ public sealed unsafe partial class SettingsWindow
     }
 
     static double[] WaitStops => Config.WaitStops;
-    static readonly double[] LevelStops = Enumerable.Range(1, 18).Select(i => i * 5.0).ToArray();            // 5% ... 90%
-    static readonly double[] DeepLevelStops = Enumerable.Range(0, 18).Select(i => i * 5.0).ToArray();        // 0% ... 85%
-    static readonly double[] BrightStops = Enumerable.Range(1, 20).Select(i => i * 5.0).ToArray();           // 5% ... 100%
-    bool editBattery;
+    /// <summary>Every brightness slider has the same scale, so one above another shows which is brighter.</summary>
+    static readonly double[] LevelStops = Enumerable.Range(0, 21).Select(i => i * 5.0).ToArray();            // 0% ... 100%
+    /// <summary>The last stop of "Dim further after".</summary>
+    const double Never = 1e9;
+    static readonly double[] FurtherStops = Config.WaitStops.Append(Never).ToArray();
+    /// <summary>The levels as they were when a drag began: the ones it pushes down come back up with it.</summary>
+    Profile dragFrom;
     long previewEnd;
 
     void PreviewLevel(double percent, bool fin)
@@ -912,43 +916,47 @@ public sealed unsafe partial class SettingsWindow
 
     void Dimming(Layout L)
     {
-        if (app.Sys.HasBattery)
+        if (ux.Dragging == null) dragFrom = null;
+        if (!app.Sys.HasBattery) { L.Header("Dim"); Levels(L, "ac", work.Plugged, false); }
+        else
         {
             L.Header("Power");
-            Toggle(L, "batt", "Different settings on battery", "Dim sooner and darker when unplugged, to save power", work.UseBatteryProfile, v => { work.UseBatteryProfile = v; if (!v) editBattery = false; });
-            using (When("battseg", work.UseBatteryProfile))
-                Seg(L, "edit", "Showing the settings for", null, new[] { "Plugged in", "On battery" }, new[] { "ac", "dc" }, editBattery && work.UseBatteryProfile ? "dc" : "ac", v => { editBattery = v == "dc"; dirty = true; });
+            Toggle(L, "batt", "Different settings on battery", "Off: the same ones plugged in and on battery", work.UseBatteryProfile, v => work.UseBatteryProfile = v);
+            L.Header(work.UseBatteryProfile ? "Plugged in" : "Plugged in and on battery");
+            Levels(L, "ac", work.Plugged, work.UseBatteryProfile ? false : null);
+            if (work.UseBatteryProfile) { L.Header("On battery"); Levels(L, "dc", work.Battery, true); }
         }
-        var p = editBattery && work.UseBatteryProfile ? work.Battery : work.Plugged;
-        if (app.Sys.HasBattery && app.Dimmer.HasPanel)
-        {
-            L.Header("Brightness");
-            using (When("bright", work.UseBatteryProfile))
-                Toggle(L, "bright", "Set the laptop's brightness", "Each time you plug in or unplug", work.SetBrightness, v =>
-                {
-                    work.SetBrightness = v;
-                    // both start at the brightness it has, so turning this on changes nothing yet
-                    if (v && (work.Plugged.Bright == null || work.Battery.Bright == null))
-                        app.Dimmer.ReadPanel(n => { if (n == null) return; work.Plugged.Bright ??= n; work.Battery.Bright ??= n; Changed(); });
-                }, "With this off, the screen keeps the same brightness on battery and plugged in. With it on, you can still change the brightness by hand at any time: that lasts until you next plug in or unplug.");
-            using (When("bright2", work.UseBatteryProfile && work.SetBrightness))
-                Stops(L, "brightlevel", editBattery && work.UseBatteryProfile ? "On battery" : "Plugged in", "While you're using it", p.Bright ?? 80, BrightStops, v => $"{v:0}%", v => p.Bright = (int)v, (v, fin) =>
-                {
-                    if (!fin && editBattery == (app.Sys.OnBattery == true)) app.Dimmer.TryPanel((int)v);
-                });
-        }
-        L.Header("Dim");
-        Stops(L, "after", "Dim after", "How long a display goes unused first", p.DimAfter, WaitStops, Minutes, v => p.DimAfter = v);
-        Stops(L, "level", "Dim to", "Of the brightness it had. Drag to see it", p.DimLevel, LevelStops, v => $"{v:0}%", v => p.DimLevel = (int)v, PreviewLevel);
-        L.Header("Dim further");
-        Toggle(L, "deep", "Dim further after a while", "A second, darker step for longer breaks", p.Deep, v => p.Deep = v);
-        using (When("deep1", p.Deep))
-            Stops(L, "deepafter", "After", "Counted from the last activity", p.DeepAfter, WaitStops.Where(s => s > p.DimAfter).DefaultIfEmpty(p.DimAfter + 60).ToArray(), Minutes, v => p.DeepAfter = v);
-        using (When("deep2", p.Deep))
-            Stops(L, "deeplevel", "Dim to", "Darker than the first step", p.DeepLevel, DeepLevelStops.Where(s => s < p.DimLevel).DefaultIfEmpty(0).ToArray(), v => $"{v:0}%", v => p.DeepLevel = (int)v, PreviewLevel);
         L.Header("Fade");
         Seg(L, "fade", "Dimming fades", "Coming back is always quick", new[] { "Gently", "Quickly", "Not at all" }, new[] { "gentle", "quick", "none" }, work.Fade, v => work.Fade = v);
         L.End();
+    }
+
+    /// <summary>One power source's settings, top to bottom in the order they happen.</summary>
+    /// <param name="battery">which source they're for (null: both)</param>
+    void Levels(Layout L, string id, Profile p, bool? battery)
+    {
+        bool panel = app.Sys.HasBattery && app.Dimmer.HasPanel;
+        int full = panel && p.Bright is int b ? b : 100;
+        // a level moved down takes the darker ones with it, and they come back as it's moved up again
+        void Set(Action move)
+        {
+            dragFrom ??= p.Clone();
+            p.DimLevel = dragFrom.DimLevel; p.DeepLevel = dragFrom.DeepLevel;
+            move();
+            p.Fit(panel && p.Bright is int now ? now : 100);
+        }
+        string Pct(double v) => $"{v:0}%";
+        if (panel)
+            Stops(L, id + ":bright", "Brightness", "The laptop's screen while you use it", full, LevelStops, Pct, v => Set(() => p.Bright = Math.Max(2 * Profile.Step, (int)v)), (v, fin) =>
+            {
+                if (!fin && (battery == null || battery == (app.Sys.OnBattery == true))) app.Dimmer.TryPanel(p.Bright.Value);
+            });
+        Stops(L, id + ":after", "Dim after", "How long a display goes unused first", p.DimAfter, WaitStops, Minutes, v => p.DimAfter = v);
+        Stops(L, id + ":level", "Dim to", "Drag to see it", p.DimLevel, LevelStops, Pct, v => Set(() => p.DimLevel = (int)v), (_, fin) => PreviewLevel(p.DimLevel, fin), max: full - Profile.Step);
+        Stops(L, id + ":deepafter", "Dim further after", p.Deep ? $"After it dims, so {Minutes(p.DimAfter + p.DeepAfter)} in total" : "It stays at the first level", p.Deep ? p.DeepAfter : Never, FurtherStops,
+            v => v == Never ? "Never" : Minutes(v), v => { p.Deep = v != Never; if (p.Deep) p.DeepAfter = v; });
+        using (When(id + "deep", p.Deep))
+            Stops(L, id + ":deeplevel", "Dim further to", "Darker than the first level", p.DeepLevel, LevelStops, Pct, v => Set(() => p.DeepLevel = (int)v), (_, fin) => PreviewLevel(p.DeepLevel, fin), max: p.DimLevel - Profile.Step);
     }
 
     void DisplaysPage(Layout L)
@@ -1009,11 +1017,11 @@ public sealed unsafe partial class SettingsWindow
         L.End();
         L.Note("Its brightness turns the display's own light down, saving power and, on OLED screens, wear. A dark overlay works on any display, TVs included.");
         L.Header("What keeps a display awake");
-        Seg(L, "own", "Working on one display", "Keeps only that one awake, or all of them", new[] { "That one", "All of them" }, new[] { "own", "all" }, work.EachDisplayOnItsOwn ? "own" : "all", v => work.EachDisplayOnItsOwn = v == "own",
-            "That one: the displays you aren't using dim while you work on another. All of them: nothing dims until you've stopped using every display, the ones Ombra doesn't dim included. Ombra goes by where the pointer is and which window you're typing in.");
-        Toggle(L, "video", "Videos and games", "While they play", work.AwakeForVideo, v => work.AwakeForVideo = v,
+        if (dm.Displays.Count > 1)
+            Toggle(L, "together", "Keep all displays awake together", "While you use one, the others don't dim", !work.EachDisplayOnItsOwn, v => work.EachDisplayOnItsOwn = !v,
+                "Off: a display you aren't using dims, even while you work on another. On: nothing dims until you've stopped using all of them.");
+        Toggle(L, "video", "Videos and games", "A display stays awake while one plays on it", work.AwakeForVideo, v => work.AwakeForVideo = v,
             "Video players, browsers and most games ask Windows to keep the screen on while they play. Ombra keeps the display showing them awake: the one they fill, or the one with the window you last used. A paused video stops asking, so its display dims.");
-        Toggle(L, "fs", "Anything full screen", "Even when nothing plays, like a paused video", work.AwakeForFullscreen, v => work.AwakeForFullscreen = v);
         L.End();
     }
 

@@ -390,15 +390,23 @@ public sealed class Ux
     }
 
     /// <summary>Horizontal slider / progress scrubber. Calls onChange with 0..1 while dragging and once more with final=true.</summary>
-    public float Slider(string id, Box track, float value, Action<float, bool> onChange, Color4 fill, float thickness = 5, bool knobAlways = false)
+    /// <param name="limit">as far as it goes for now (0..1): past it the track is dashed, and the knob stops there</param>
+    public float Slider(string id, Box track, float value, Action<float, bool> onChange, Color4 fill, float thickness = 5, bool knobAlways = false, float limit = 1)
     {
         var z = Add(id, track.Inset(0, -8), null, 6);
-        z.Drag = (x, y, fin) => onChange(Math.Clamp((x - track.X) / track.W, 0, 1), fin);
+        z.Drag = (x, y, fin) => onChange(Math.Clamp((x - track.X) / track.W, 0, limit), fin);
         float h = HoverT(id), d = Anim("drag:" + id, Dragging == id ? 1 : 0, SpringSpec.Snappy);
         float th = thickness * (1 + 0.6f * Math.Max(h, d));
         var bar = new Box(track.X, track.CY - th / 2, track.W, th);
-        C.Fill(bar, Col.White.A(0.18f + 0.06f * h), th / 2);
-        float v = Math.Clamp(value, 0, 1);
+        float v = Math.Clamp(value, 0, 1), end = Anim("limit:" + id, Math.Clamp(limit, 0, 1), SpringSpec.Snappy);
+        var rest = Col.White.A(0.18f + 0.06f * h);
+        if (end > 0.94f) C.Fill(bar, rest, th / 2);   // a last step with no room for dashes: one alone looks like a speck
+        else
+        {
+            if (end > 0.002f) C.Fill(new Box(bar.X, bar.Y, Math.Max(th, bar.W * end), th), rest, th / 2);
+            const float Dash = 3, Gap = 4;
+            for (float x = bar.X + bar.W * end + Gap; x + Dash <= bar.Right + 0.5f; x += Dash + Gap) C.Fill(new Box(x, bar.CY - 1, Dash, 2), Col.White.A(0.2f), 1);
+        }
         if (v > 0) C.Fill(new Box(bar.X, bar.Y, Math.Max(th, bar.W * v), th), fill, th / 2);
         float knob = knobAlways ? 1 : Math.Max(h, d);
         if (knob > 0.01f) C.Circle(bar.X + bar.W * v, bar.CY, (th * 0.9f + 3) * knob, Col.White.A(knob));
