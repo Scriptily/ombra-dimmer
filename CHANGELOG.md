@@ -53,6 +53,8 @@ GitHub release notes.
   saver switches, when a video holds a display awake, when a display is slow to
   answer, and how smoothly Settings drew. Lines are saved to disk right away, so
   they're still there if the whole PC crashes.
+- Ombra draws its windows with version 3.9.0 of the Vortice graphics library.
+  Nothing looks different.
 
 ### Removed
 
@@ -78,10 +80,6 @@ GitHub release notes.
 - Unplugging the charger could dim the screen right away, because the wait on
   battery is shorter and had already passed. The wait now starts over when you
   plug in or unplug.
-
-### VirusTotal
-
-No security vendor flagged `OmbraSetup.exe`: 0 of 69 on 2026-12-19. [Full report](https://www.virustotal.com/gui/file/d6210b413e907a0aac5a1648fdc183e235793f7768a9c1050d83ef8b24070b0b)
 
 ## [1.2] - 2026-12-14
 
