@@ -108,27 +108,29 @@ public sealed class Dimmer
             IBrightness b = null;
             try { b = sys.Brightness(d); } catch (Exception ex) { Log.W("dimmer", $"{d.Name}: looking for its brightness control failed: {ex.Message}"); }
             if (b == null) continue;
-            SettleJournal(d, entry, b);
+            if (SettleJournal(d, entry, b)) Journal.PutBack(d.Key, entry.Normal);
             (b as IDisposable)?.Dispose();
         }
     }
 
-    /// <summary>A display with a line in the journal from before: put back to its own level if it's still owed one.</summary>
-    static void SettleJournal(DisplayInfo d, JournalEntry entry, IBrightness b)
+    /// <summary>
+    /// A display with a line in the journal from before: put back to its own level if it's still owed one. True when
+    /// it's at its level now; the caller keeps the line a while longer, as Windows may not have this on disk either.
+    /// </summary>
+    static bool SettleJournal(DisplayInfo d, JournalEntry entry, IBrightness b)
     {
         int? level = null;
         try { level = b.Get(); } catch (Exception ex) { Log.W("dimmer", $"{d.Name}: reading its brightness failed: {ex.Message}"); }
-        if (entry.Back != null && level == null) return;   // it may have lost its level: asked again at the next look
+        if (entry.Back != null && level == null) return false;   // it may have lost its level: asked again at the next look
         if (Journal.Owed(entry, level) is int to)
         {
             bool ok = false;
             try { ok = b.Set(to); } catch (Exception ex) { Log.W("dimmer", "putting back a level failed: " + ex.Message); }
             string why = entry.Back == null ? "was left dimmed by an earlier run" : "lost its brightness when Windows stopped without shutting down";
             Log.I("dimmer", $"{d.Name} {why} (at {level?.ToString() ?? "?"}%): put back to {to}%{(ok ? "" : " (failed)")}");
-            if (!ok) return;
+            return ok;
         }
-        // not cleared yet: Windows may not have this on disk either
-        Ui.Post(() => Journal.PutBack(d.Key, entry.Normal));
+        return true;
     }
 
     // ---- displays ------------------------------------------------------------------------
@@ -187,7 +189,7 @@ public sealed class Dimmer
         {
             IBrightness b = null;
             try { b = sys.Brightness(d); } catch (Exception ex) { Log.W("dimmer", $"{d.Name}: looking for its brightness control failed: {ex.Message}"); }
-            if (b != null && entry != null) SettleJournal(d, entry, b);
+            if (b != null && entry != null && SettleJournal(d, entry, b)) Ui.Post(() => Journal.PutBack(d.Key, entry.Normal));
             Ui.Post(() =>
             {
                 if (!Displays.Contains(s) || s.Info.Monitor != d.Monitor || (again && (b == null || s.Shade.Dimmed))) { (b as IDisposable)?.Dispose(); return; }

@@ -28,6 +28,7 @@ public static partial class Scenarios
         Eq(80, r.Hw("laptop").Level, "awake again, and confirmed");
         var r2 = PowerLost(r, 16);
         Eq(80, r2.Hw("laptop").Level, "put back at the next start");
+        Eq(1, r2.Hw("laptop").Sets.Count, "written once");
         r2.Wait(125);
         Eq(24, r2.Hw("laptop").Level, "and it dims from 80, not from 16");
 
@@ -91,6 +92,7 @@ public static partial class Scenarios
         var hw = new FakeBrightness(16);
         Desk(s => s.Add("laptop", "Built-in display", hw, true), keepJournal: true);
         Eq(80, hw.Level, "put back");
+        Eq(1, hw.Sets.Count, "once, not again by the look that follows at start");
     }
 
     [Scenario("the charger in and out at every point (counting down, fading, dimmed, deep, fading back) always ends at the brightness it started with, dimmed to the profile in use")]
