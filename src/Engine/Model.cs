@@ -63,6 +63,8 @@ public interface ISystem
     /// <summary>Running on battery; null when the power source isn't known.</summary>
     bool? OnBattery { get; }
     bool HasBattery { get; }
+    /// <summary>Windows' energy saver is on (it lowers the brightness by itself).</summary>
+    bool EnergySaver { get; }
     List<DisplayInfo> Displays();
     /// <summary>The display's own brightness control, or null if it has none. Slow: called off the UI thread.</summary>
     IBrightness Brightness(DisplayInfo d);

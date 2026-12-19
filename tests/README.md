@@ -3,6 +3,7 @@
 ```powershell
 dotnet run -c Release                # every scenario, about a second
 dotnet run -c Release -- Video       # only those whose name contains "Video"
+bash run.sh                          # the same suite built once, in four parts side by side
 ```
 
 The suite compiles Ombra's real source (everything except `Program.cs`) and

@@ -197,7 +197,7 @@ public sealed unsafe partial class App
                 return null;
             case Win32.WM_QUERYENDSESSION: return 1;
             case Win32.WM_ENDSESSION:
-                if (w != 0) { Log.I("app", "Windows is signing out or shutting down"); Shutdown(); }
+                if (w != 0) { Log.I("app", "Windows is signing out or shutting down"); Shutdown(windowsEnding: true); }
                 return 0;
         }
         if (m == taskbarCreated && taskbarCreated != 0 && Instance.Length == 0) { tray.Add(); return 0; }
@@ -253,12 +253,12 @@ public sealed unsafe partial class App
     }
 
     /// <summary>Every display back to full (and waited for), the settings saved, the tray icon gone.</summary>
-    void Shutdown()
+    void Shutdown(bool windowsEnding = false)
     {
         if (quitting) return;
         quitting = true;
         Ui.Cancel(ref saveTimer);
-        try { Dimmer.Stop(); } catch (Exception ex) { Log.E("app", "restoring the displays", ex); }
+        try { Dimmer.Stop(windowsEnding); } catch (Exception ex) { Log.E("app", "restoring the displays", ex); }
         Cfg.Save(configPath);
         tray?.Remove();
         settings?.Close();

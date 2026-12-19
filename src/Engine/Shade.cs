@@ -85,6 +85,9 @@ public sealed class Shade : IDisposable
 
     public Shade(DisplayInfo info, Func<DisplayInfo, IOverlay> overlays) { Info = info; makeOverlay = overlays; }
 
+    /// <summary>The charger or energy saver switched a moment ago: Windows changes the brightness by itself then.</summary>
+    public Func<bool> PowerJustChanged = () => false;
+
     /// <summary>The probe found the display's brightness control (or none: null).</summary>
     public void Attach(IHardwareQueue queue, string kind)
     {
@@ -125,7 +128,7 @@ public sealed class Shade : IDisposable
                 if (token != readToken) return;
                 Ui.Cancel(ref readTimer);
                 reading = false;
-                if (Target >= 1 && v is int got && baseline >= 0 && Math.Abs(got - baseline) >= DriftTolerance) { Adopt(got); return; }
+                if (Target >= 1 && v is int got && baseline >= 0 && Math.Abs(got - baseline) >= DriftTolerance && !PowerJustChanged()) { Adopt(got); return; }
                 StartFade(Target, seconds);
             });
             Changed?.Invoke(this);
@@ -238,23 +241,36 @@ public sealed class Shade : IDisposable
             {
                 // confirm it's really back (a step can be lost: a busy monitor, a driver hiccup) before forgetting
                 // the level. Not at once: what a panel reports lags its last change by a few milliseconds.
-                var q = hw;
-                confirmTimer = Ui.After(ConfirmAfter, () =>
-                {
-                    confirmTimer = 0;
-                    if (Target < 1 || hw != q) return;   // dimming again already, or the display was looked at anew
-                    q.Read(v =>
-                    {
-                        if (Target < 1) return;
-                        if (v is int got && Math.Abs(got - n) > 1) { Log.W("shade", $"{Info.Name}: came back at {got}% instead of {n}%; setting it again"); q.Set(n); }
-                        Forget();
-                    });
-                });
+                Confirm(hw, n, again: false);
             }
             else { overlay?.SetDarkness(0); Forget(); }
             return;
         }
         if (viaHardware) driftTimer = Ui.After(ConfirmAfter, Settle);
+    }
+
+    void Confirm(IHardwareQueue q, int n, bool again)
+    {
+        confirmTimer = Ui.After(ConfirmAfter, () =>
+        {
+            confirmTimer = 0;
+            if (Target < 1 || hw != q) return;   // dimming again already, or the display was looked at anew
+            q.Read(v =>
+            {
+                if (Target < 1 || hw != q || Normal != n) return;
+                bool off = v is int got && Math.Abs(got - n) > 1;
+                if (off && !again)
+                {
+                    Log.W("shade", $"{Info.Name}: came back at {v}% instead of {n}%; setting it again");
+                    q.Set(n);
+                    Confirm(q, n, again: true);
+                    return;
+                }
+                if (off) Log.W("shade", $"{Info.Name}: still at {v}% instead of {n}%; the next start tries again");
+                else Log.D("shade", $"{Info.Name}: back at {(v is int at ? $"{at}%" : $"{n}% (it didn't say)")}");
+                Forget(putBack: !off);
+            });
+        });
     }
 
     /// <summary>
@@ -285,9 +301,10 @@ public sealed class Shade : IDisposable
         });
     }
 
-    void Forget()
+    /// <param name="putBack">the display is at its own level again (false: its line in the journal stays, for the next start)</param>
+    void Forget(bool putBack = true)
     {
-        if (Normal != null) Journal.Set(Info.Key, null);
+        if (Normal is int n && putBack) Journal.PutBack(Info.Key, n);
         Normal = null; lastSet = -1; viaHardware = false; settled = -1;
         hwFailed = false;   // a read that failed once (a busy monitor) gets another chance next time
         // the overlay window stays (hidden) for the next dim: making one is cheap, but no need to repeat it
@@ -308,7 +325,17 @@ public sealed class Shade : IDisposable
         {
             if (Target >= 1 || animTimer != 0 || !viaHardware || lastSet != expect) return;
             int baseline = settled >= 0 ? settled : expect;
-            if (v is int got && expect >= 0 && Math.Abs(got - baseline) >= DriftTolerance) { Adopt(got); return; }
+            if (v is int got && expect >= 0 && Math.Abs(got - baseline) >= DriftTolerance)
+            {
+                if (!PowerJustChanged()) { Adopt(got); return; }
+                // energy saver scales the brightness down, and the charger can bring another level: that's Windows,
+                // not someone at the laptop. Taken for a wish, a level scaled down from a dimmed one became the
+                // brightness to keep, and the real one was lost
+                Log.I("shade", $"{Info.Name}: Windows moved it to {got}% with the power change; dimmed to {expect}% again");
+                hw.Set(expect);
+                driftTimer = Ui.After(ConfirmAfter, Settle);
+                return;
+            }
             driftTimer = Ui.After(DriftEvery, CheckDrift);
         });
     }
@@ -317,7 +344,7 @@ public sealed class Shade : IDisposable
     void Adopt(int got)
     {
         Log.I("shade", $"{Info.Name}: brightness changed to {got}% by something else while dimmed; leaving it there");
-        if (Normal != null) Journal.Set(Info.Key, null);
+        if (Normal != null) Journal.PutBack(Info.Key, got);
         Normal = null; lastSet = -1; viaHardware = false; settled = -1;
         Level = Target = 1;
         Changed?.Invoke(this);
@@ -334,7 +361,7 @@ public sealed class Shade : IDisposable
             bool ok = hw.SetAndWait(n, timeoutMs);
             Log.I("shade", $"{Info.Name}: put back to {n}%{(ok ? "" : " (not confirmed in time)")}");
             // the journal keeps it only if it may not have worked, so the next start tries again
-            if (ok) Journal.Set(Info.Key, null);
+            if (ok) Journal.PutBack(Info.Key, n);
         }
         overlay?.SetDarkness(0);
         Normal = null; lastSet = -1; viaHardware = false;

@@ -28,10 +28,24 @@ public sealed class HardwareThread : IHardwareQueue
         thread.Start();
     }
 
+    /// <summary>A call slower than this is logged: a panel answers in about 20 ms, a monitor in about 50.</summary>
+    public const double SlowMs = 400;
+    long startedAt; string doing; bool saidStuck;
+
+    /// <summary>A call that never returns would leave no trace: the next one to queue behind it says so (under the lock).</summary>
+    void SayIfStuck()
+    {
+        if (startedAt == 0 || saidStuck) return;
+        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+        if (ms < 2000) return;
+        saidStuck = true;
+        Log.W("brightness", $"{name}: {doing} hasn't answered for {ms / 1000:0.0} s");
+    }
+
     public int Pending { get { lock (gate) return jobs.Count; } }
 
-    public void Read(Action<int?> done) { lock (gate) { jobs.Enqueue((true, 0, done, null, null, null)); Monitor.Pulse(gate); } }
-    public void Set(int percent, Action<bool> done = null) { lock (gate) { jobs.Enqueue((false, percent, null, done, null, null)); Monitor.Pulse(gate); } }
+    public void Read(Action<int?> done) { lock (gate) { SayIfStuck(); jobs.Enqueue((true, 0, done, null, null, null)); Monitor.Pulse(gate); } }
+    public void Set(int percent, Action<bool> done = null) { lock (gate) { SayIfStuck(); jobs.Enqueue((false, percent, null, done, null, null)); Monitor.Pulse(gate); } }
 
     public bool SetAndWait(int percent, int timeoutMs)
     {
@@ -39,6 +53,7 @@ public sealed class HardwareThread : IHardwareQueue
         lock (gate)
         {
             // anything still queued is out of date now
+            SayIfStuck();
             jobs.Clear();
             jobs.Enqueue((false, percent, null, null, ev, res));
             Monitor.Pulse(gate);
@@ -58,6 +73,7 @@ public sealed class HardwareThread : IHardwareQueue
                 job = jobs.Dequeue();
                 // a set with newer sets behind it is skipped (unless someone is waiting on it)
                 if (!job.read && job.wait == null && job.setDone == null && jobs.Count > 0 && jobs.Peek() is { read: false } next) { continue; }
+                startedAt = System.Diagnostics.Stopwatch.GetTimestamp(); doing = job.read ? "reading it" : $"setting {job.pct}%"; saidStuck = false;
             }
             try
             {
@@ -77,6 +93,12 @@ public sealed class HardwareThread : IHardwareQueue
                 }
             }
             catch (Exception ex) { Log.E("brightness", name + " job failed", ex); job.wait?.Set(); }
+            lock (gate)
+            {
+                double ms = System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                startedAt = 0;
+                if (ms >= SlowMs) Log.W("brightness", $"{name}: {doing} took {ms:0} ms");
+            }
         }
     }
 

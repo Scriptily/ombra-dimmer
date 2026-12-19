@@ -273,6 +273,7 @@ public sealed unsafe partial class RealSystem : ISystem
 
     public bool? OnBattery => Win32.GetSystemPowerStatus(out var s) ? s.ACLineStatus switch { 0 => true, 1 => false, _ => null } : null;
     public bool HasBattery => Win32.GetSystemPowerStatus(out var s) && (s.BatteryFlag & 128) == 0 && s.BatteryFlag != 255;
+    public bool EnergySaver => Win32.GetSystemPowerStatus(out var s) && s.SystemStatusFlag == 1;
 
     public IBrightness Brightness(DisplayInfo d)
     {

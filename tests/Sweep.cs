@@ -79,12 +79,21 @@ public static partial class Scenarios
             string.Join(", ", c.Displays.Select(kv => $"{kv.Key} {(kv.Value.Dim ? "on" : "off")} {kv.Value.Method}"));
     }
 
+    // a quarter each, so the suite's parts can share them out
     [Scenario("any mix of settings, through a simulated day on three displays with every Settings page drawn: brightness always comes back, a switched-off display is never dimmed, battery settings apply only on battery, a pause holds")]
-    public static void SettingsMixesSweep()
+    public static void SettingsMixesSweep1() => SettingsMixes(0);
+    [Scenario("any mix of settings, through a simulated day on three displays with every Settings page drawn: brightness always comes back, a switched-off display is never dimmed, battery settings apply only on battery, a pause holds (more of them, 2 of 4)")]
+    public static void SettingsMixesSweep2() => SettingsMixes(1);
+    [Scenario("any mix of settings, through a simulated day on three displays with every Settings page drawn: brightness always comes back, a switched-off display is never dimmed, battery settings apply only on battery, a pause holds (more of them, 3 of 4)")]
+    public static void SettingsMixesSweep3() => SettingsMixes(2);
+    [Scenario("any mix of settings, through a simulated day on three displays with every Settings page drawn: brightness always comes back, a switched-off display is never dimmed, battery settings apply only on battery, a pause holds (more of them, 4 of 4)")]
+    public static void SettingsMixesSweep4() => SettingsMixes(3);
+
+    static void SettingsMixes(int quarter)
     {
         int seeds = Environment.GetEnvironmentVariable("OMBRA_SWEEP") is { Length: > 0 } n ? int.Parse(n) : 40;
         using var off = new Offscreen(880, 660);
-        for (int seed = 0; seed < seeds; seed++)
+        for (int seed = quarter; seed < seeds; seed += 4)
         {
             var r = new Random(seed);
             var cfg = RandomConfig(r);

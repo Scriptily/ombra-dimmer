@@ -34,6 +34,7 @@ public sealed class DryRunSystem : ISystem
     public bool DisplayRequired => real.DisplayRequired;
     public bool? OnBattery => real.OnBattery;
     public bool HasBattery => real.HasBattery;
+    public bool EnergySaver => real.EnergySaver;
     public List<DisplayInfo> Displays() => real.Displays();
     public IBrightness Brightness(DisplayInfo d)
     {
@@ -61,6 +62,7 @@ public sealed class DemoSystem : ISystem
     public bool DisplayRequired => false;
     public bool? OnBattery => false;
     public bool HasBattery => true;
+    public bool EnergySaver => false;
     public List<DisplayInfo> Displays()
     {
         var list = new List<DisplayInfo>

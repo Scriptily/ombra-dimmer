@@ -69,6 +69,7 @@ public sealed class Dimmer
     public void Start()
     {
         RestoreJournal();
+        power = (sys.OnBattery, sys.EnergySaver);
         lastTick = sys.LastInputTick;
         anchor = lastSeen = sys.Cursor;
         Refresh();
@@ -97,20 +98,37 @@ public sealed class Dimmer
     /// </summary>
     void RestoreJournal()
     {
-        var left = Journal.Read();
+        var left = Journal.Entries();
         if (left.Count == 0) return;
         var now = sys.Displays();
-        foreach (var (key, level) in left)
+        foreach (var (key, entry) in left)
         {
             var d = now.FirstOrDefault(x => x.Key == key);
-            if (d == null) { Log.W("dimmer", $"a display left dimmed ({key}) isn't connected; keeping its level to put back later"); continue; }
-            var b = sys.Brightness(d);
-            bool ok = false;
-            try { ok = b != null && b.Set(level); } catch (Exception ex) { Log.W("dimmer", "putting back a level failed: " + ex.Message); }
+            if (d == null) { Log.W("dimmer", $"a display that may be dimmed ({key}) isn't connected; keeping its level for when it is"); continue; }
+            IBrightness b = null;
+            try { b = sys.Brightness(d); } catch (Exception ex) { Log.W("dimmer", $"{d.Name}: looking for its brightness control failed: {ex.Message}"); }
+            if (b == null) continue;
+            SettleJournal(d, entry, b);
             (b as IDisposable)?.Dispose();
-            Log.I("dimmer", $"{d.Name} was left dimmed by an earlier run: put back to {level}%{(ok ? "" : " (failed)")}");
-            if (ok) Journal.Set(key, null);
         }
+    }
+
+    /// <summary>A display with a line in the journal from before: put back to its own level if it's still owed one.</summary>
+    static void SettleJournal(DisplayInfo d, JournalEntry entry, IBrightness b)
+    {
+        int? level = null;
+        try { level = b.Get(); } catch (Exception ex) { Log.W("dimmer", $"{d.Name}: reading its brightness failed: {ex.Message}"); }
+        if (entry.Back != null && level == null) return;   // it may have lost its level: asked again at the next look
+        if (Journal.Owed(entry, level) is int to)
+        {
+            bool ok = false;
+            try { ok = b.Set(to); } catch (Exception ex) { Log.W("dimmer", "putting back a level failed: " + ex.Message); }
+            string why = entry.Back == null ? "was left dimmed by an earlier run" : "lost its brightness when Windows stopped without shutting down";
+            Log.I("dimmer", $"{d.Name} {why} (at {level?.ToString() ?? "?"}%): put back to {to}%{(ok ? "" : " (failed)")}");
+            if (!ok) return;
+        }
+        // not cleared yet: Windows may not have this on disk either
+        Ui.Post(() => Journal.PutBack(d.Key, entry.Normal));
     }
 
     // ---- displays ------------------------------------------------------------------------
@@ -146,6 +164,7 @@ public sealed class Dimmer
             s = new DisplayState { Info = d, LastActive = now, Shade = new Shade(d, sys.Overlay) };
             s.Shade.Drifted += (sh, v) => { var st = Displays.FirstOrDefault(x => x.Shade == sh); if (st != null) { st.LastActive = Ui.Clock.Now; st.Stage = Stage.Awake; } Changed?.Invoke(); };
             s.Shade.Changed += _ => Changed?.Invoke();
+            s.Shade.PowerJustChanged = () => { WatchPower(); return Ui.Clock.Now - powerAt < PowerSettles; };
             s.Shade.ForceOverlay = c.Prefs(d.Key).Method == "overlay";
             c.Prefs(d.Key).Name = d.Name;
             Displays.Add(s);
@@ -161,20 +180,18 @@ public sealed class Dimmer
         bool again = s.Probed && s.Shade.HardwareKind == null;
         if (!again) s.Probed = false;
         var d = s.Info;
+        // a display that comes back (a monitor, or the panel of a laptop started with its lid closed) may be owed its level
+        var entry = !s.Shade.Dimmed && s.Shade.Normal == null ? Journal.Entries().GetValueOrDefault(d.Key) : null;
+        if (entry?.Back is DateTime back && back >= Journal.Booted()) entry = null;
         background(() =>
         {
             IBrightness b = null;
             try { b = sys.Brightness(d); } catch (Exception ex) { Log.W("dimmer", $"{d.Name}: looking for its brightness control failed: {ex.Message}"); }
+            if (b != null && entry != null) SettleJournal(d, entry, b);
             Ui.Post(() =>
             {
                 if (!Displays.Contains(s) || s.Info.Monitor != d.Monitor || (again && (b == null || s.Shade.Dimmed))) { (b as IDisposable)?.Dispose(); return; }
                 var q = b == null ? null : queues(b, d);
-                if (q != null && !s.Shade.Dimmed && Journal.Read().TryGetValue(d.Key, out int left))
-                {
-                    q.Set(left);
-                    Journal.Set(d.Key, null);
-                    Log.I("dimmer", $"{d.Name} came back still dimmed from before: put back to {left}%");
-                }
                 s.Shade.Attach(q, b?.Kind);
                 if (b != null) s.Shade.hwSteps = b.MaxFadeSteps;
                 s.Probed = true;
@@ -241,6 +258,23 @@ public sealed class Dimmer
 
     // ---- the loop ------------------------------------------------------------------------
 
+    (bool? battery, bool saver) power;
+    double powerAt = double.NegativeInfinity;
+    /// <summary>Windows changes the brightness itself within this long of the charger or energy saver switching.</summary>
+    public const double PowerSettles = 5;
+
+    /// <summary>Notices the charger going in or out, and energy saver switching.</summary>
+    void WatchPower()
+    {
+        var now = (sys.OnBattery, sys.EnergySaver);
+        if (now == power) return;
+        var was = power;
+        power = now; powerAt = Ui.Clock.Now;
+        Log.I("power", $"{(now.OnBattery switch { true => "on battery", false => "plugged in", _ => "power source unknown" })}{(now.EnergySaver ? ", energy saver on" : "")}");
+        // whoever pulled the plug is at the laptop: with the battery's shorter wait already up, it went dark in their hands
+        if (was.battery != now.OnBattery) foreach (var d in Displays) if (d.Stage == Stage.Awake) d.LastActive = powerAt;
+    }
+
     void Schedule(double seconds) { Ui.Cancel(ref timer); timer = Ui.After(seconds, Tick); }
 
     /// <summary>Settings changed: apply them now.</summary>
@@ -265,7 +299,8 @@ public sealed class Dimmer
         timer = 0;
         double now = Ui.Clock.Now;
         var c = cfg();
-        var prof = c.Active(sys.OnBattery == true);
+        WatchPower();
+        var prof = c.Active(power.battery == true);
         SampleInput(now, c);
         var fullscreen = SafeFullscreen();
         // Windows says only that some app wants the screen kept on, not which screen. The video is taken to be
@@ -418,10 +453,12 @@ public sealed class Dimmer
     }
 
     /// <summary>Quitting, or Windows is signing out or shutting down: every display back, and wait for it.</summary>
-    public void Stop()
+    /// <param name="windowsEnding">Windows is going down: the journal keeps what was put back, in case it doesn't get to save it</param>
+    public void Stop(bool windowsEnding = false)
     {
         Ui.Cancel(ref timer); Ui.Cancel(ref reprobe);
         foreach (var d in Displays) { try { d.Shade.Dispose(); } catch (Exception ex) { Log.E("dimmer", "restoring " + d.Info.Name, ex); } }
         Displays.Clear();
+        if (!windowsEnding) Journal.DropBack();
     }
 }

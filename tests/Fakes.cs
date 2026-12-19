@@ -109,6 +109,8 @@ public sealed class FakeSystem : ISystem
     public bool DisplayRequired => Video;
     public bool? OnBattery => Battery;
     public bool HasBattery => Has;
+    public bool Saver;
+    public bool EnergySaver => Saver;
     public List<DisplayInfo> Displays() => Desk.Select(d => d.info).ToList();
     public IBrightness Brightness(DisplayInfo d) { Probes++; return Desk.FirstOrDefault(x => x.info.Key == d.Key).hw; }
     public IOverlay Overlay(DisplayInfo d) => Overlays[d.Key] = new FakeOverlay { Bounds = d.Bounds };
