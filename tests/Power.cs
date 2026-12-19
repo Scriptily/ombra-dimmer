@@ -138,6 +138,173 @@ public static partial class Scenarios
         Eq(80, r.Hw("laptop").Level, "back when plugged in, and still full well after");
         r.Wait(25);
         Eq(24, r.Hw("laptop").Level, "dims two minutes after");
+
+        // another display, not yet past the longer wait, gets that wait in full too
+        r = Desk(s => { TwoDisplays(s); s.Battery = true; });
+        r.Wait(70);
+        Eq(18, r.Hw("monitor").Level * 18 / 12, "the monitor dimmed as well");
+        r.Sys.Battery = false; r.Dm.Reconfigure();
+        r.Wait(100);
+        Eq(60, r.Hw("monitor").Level, "the monitor: back, and still full well after");
+    }
+
+    [Scenario("plugging in wakes the laptop's screen however long it's been dimmed, even with the work going on elsewhere (it only went from the battery's level to the other one); other displays stay as they are")]
+    public static void PluggingInWakes()
+    {
+        foreach (double dimmed in new[] { 70.0, 200, 700 })
+        {
+            var r = Desk(s => { TwoDisplays(s); s.Battery = true; }, c => c.Prefs("monitor").Dim = false);
+            r.Sys.Fg = r["monitor"].Info.Monitor;
+            for (double t = 0; t < dimmed; t += 5) { r.Sys.MoveTo(2000 + (int)t, 300); r.Wait(5); }
+            True(r.Hw("laptop").Level < 20, "dimmed on battery");
+            r.Sys.Battery = false; r.Dm.Reconfigure();
+            r.Wait(1);
+            Eq(80, r.Hw("laptop").Level, $"plugged in after {dimmed} s: back in full");
+            r.Wait(115);
+            Eq(80, r.Hw("laptop").Level, "for the whole wait");
+            r.Wait(8);
+            Eq(24, r.Hw("laptop").Level, "then dimmed as plugged in");
+        }
+        var two = Desk(s => { TwoDisplays(s); s.Battery = true; });
+        two.Wait(200);
+        two.Sys.Battery = false; two.Dm.Reconfigure(); two.Wait(2);
+        Eq(Stage.Awake, two["laptop"].Stage, "the laptop");
+        Eq(Stage.Dim, two["monitor"].Stage, "the monitor nobody is at");
+        // unplugged while dimmed, it stays dimmed
+        var off = Desk(); off.Wait(125);
+        off.Sys.Battery = true; off.Dm.Reconfigure(); off.Wait(2);
+        Eq(16, off.Hw("laptop").Level, "unplugging doesn't wake it");
+    }
+
+    static void Levels(Config c) { c.SetBrightness = true; c.Plugged.Bright = 90; c.Battery.Bright = 50; }
+    static void Charger(Rig r, bool battery) { r.Sys.Battery = battery; r.Dm.Reconfigure(); }
+
+    [Scenario("a brightness for each power source: set at start and when the charger goes in or out, whatever the screen is doing then; changed by hand, it's left until the next switch; a monitor is never touched")]
+    public static void BrightnessForEachSource()
+    {
+        var r = Desk(TwoDisplays, Levels);
+        Eq(90, r.Hw("laptop").Level, "at start");
+        Charger(r, true); r.Wait(0.1);
+        Eq(50, r.Hw("laptop").Level, "unplugged");
+        r.Wait(3);
+        r.Hw("laptop").Level = 70;   // the brightness keys
+        r.Wait(30); r.Dm.Reconfigure(); r.Wait(1);
+        Eq(70, r.Hw("laptop").Level, "a change by hand stays");
+        r.Wait(40);
+        Eq(14, r.Hw("laptop").Level, "and is what it dims from");
+        Charger(r, false); r.Wait(2);
+        Eq(90, r.Hw("laptop").Level, "plugged in while dimmed: awake, at that level");
+        r.Cfg.Plugged.Bright = 75; r.Dm.Reconfigure(); r.Wait(0.1);
+        Eq(75, r.Hw("laptop").Level, "a new choice for the source in use shows at once");
+        r.Cfg.Battery.Bright = 40; r.Dm.Reconfigure(); r.Wait(0.1);
+        Eq(75, r.Hw("laptop").Level, "one for the other source doesn't");
+        Eq(60, r.Hw("monitor").Level, "the monitor");
+
+        // unplugged at every point of a dim and of the way back: the new level, dimmed or not
+        foreach (double at in new[] { 119.9, 119.99, 120.0, 120.005, 120.02, 121, 121.9, 122.1, 122.4, 122.6, 130, 601 })
+        {
+            r = Desk(null, Levels);
+            r.Wait(at - 0.5);
+            bool awake = r["laptop"].Stage == Stage.Awake;
+            Charger(r, true); r.Wait(5);
+            if (!awake) Eq(r["laptop"].Stage == Stage.Deep ? 3 : 10, r.Hw("laptop").Level, $"unplugged at {at} s: dimmed from the battery's level");
+            r.Sys.Click(); r.Wait(2);
+            Eq(50, r.Hw("laptop").Level, $"unplugged at {at} s: awake");
+            Eq(null, r["laptop"].Shade.Normal, $"unplugged at {at} s: confirmed");
+        }
+        foreach (double after in new[] { 0.0, 0.05, 0.11, 0.2, 0.35, 0.5, 0.8, 1.2 })
+        {
+            r = Desk(null, Levels);
+            r.Wait(125); r.Sys.Click(); r.Wait(after);
+            Charger(r, true); r.Wait(3);
+            Eq(50, r.Hw("laptop").Level, $"unplugged {after} s into waking");
+            Eq(null, r["laptop"].Shade.Normal, $"unplugged {after} s into waking: confirmed");
+        }
+
+        // unplugged while the screen is still being asked for its level (real ones take a moment; some never answer)
+        foreach (bool answers in new[] { true, false })
+        {
+            LateQueue q = null;
+            r = Desk(null, Levels, queue: hw => q = new LateQueue(hw, answers ? 0.5 : 60));
+            r.Wait(119.8); r.Wait(0.1);
+            while (r["laptop"].Stage == Stage.Awake) r.Wait(0.05);
+            Charger(r, true); r.Wait(8);
+            r.Sys.Click(); r.Wait(6);
+            Eq(50, r.Hw("laptop").Level, $"unplugged while its level was being read (answers: {answers})");
+        }
+
+        // dimmed, unplugged, then the PC dies: the next start has the battery's level
+        r = Desk(null, Levels); r.Wait(125); Charger(r, true); r.Wait(3);
+        Eq(50, Journal.Read()["laptop"], "what's kept for the next start");
+    }
+
+    /// <summary>A display that takes a while to say its level.</summary>
+    sealed class LateQueue(IBrightness dev, double late) : IHardwareQueue
+    {
+        public int Pending => 0;
+        public void Read(Action<int?> done) { int? v = dev.Get(); Ui.After(late, () => done(v)); }
+        public void Set(int p, Action<bool> done = null) { bool ok = dev.Set(p); if (done != null) Ui.Post(() => done(ok)); }
+        public bool SetAndWait(int p, int timeoutMs) => dev.Set(p);
+        public void Dispose() { }
+    }
+
+    [Scenario("a brightness for each power source gets past Windows' own change at the switch, doesn't fight energy saver, and is left alone when off or not chosen")]
+    public static void BrightnessAgainstWindows()
+    {
+        var r = Desk(null, Levels);
+        Charger(r, true); r.Wait(0.5);
+        r.Hw("laptop").Level = 90;   // Windows, a moment later
+        r.Wait(3);
+        Eq(50, r.Hw("laptop").Level, "set again");
+        r.Hw("laptop").Level = 65; r.Wait(10);
+        Eq(65, r.Hw("laptop").Level, "once: later changes are someone's");
+
+        r = Desk(null, Levels);
+        r.Sys.Saver = true; Charger(r, true); r.Wait(0.5);
+        r.Hw("laptop").Level = 35;
+        r.Wait(5);
+        Eq(35, r.Hw("laptop").Level, "energy saver's own level stays");
+
+        foreach (var (how, set) in new (string, Action<Config>)[]
+        {
+            ("off", c => { Levels(c); c.SetBrightness = false; }),
+            ("the same settings on battery", c => { Levels(c); c.UseBatteryProfile = false; }),
+            ("no level chosen yet", c => c.SetBrightness = true),
+        })
+        {
+            r = Desk(null, set);
+            Charger(r, true); r.Wait(5); Charger(r, false); r.Wait(5);
+            Eq(0, r.Hw("laptop").Sets.Count, how + ": never set");
+        }
+        // a PC that can't say what it runs on
+        r = Desk(s => { s.Add("laptop", "Built-in display", new FakeBrightness(80), true); s.Battery = null; }, Levels);
+        r.Wait(5);
+        Eq(0, r.Hw("laptop").Sets.Count, "power source unknown: never set");
+    }
+
+    [Scenario("turning on the brightness setting starts both levels at the brightness the screen has, dimmed or not, and changes nothing")]
+    public static void BrightnessStartsAsItIs()
+    {
+        Ui.Reset(); var clock = new FakeClock(); Ui.Clock = clock;
+        Journal.File = Path.Combine(Path.GetTempPath(), $"ombra-test-{Guid.NewGuid():N}.json");
+        var sys = new FakeSystem(); var hw = new FakeBrightness(65);
+        sys.Add("laptop", "Built-in display", hw, true);
+        App.App app = null;
+        var dm = new Dimmer(sys, () => app.Cfg, (b, d) => new InlineQueue(b), a => a());
+        app = new App.App(new Config(), sys, dm, new Ombra.Services.Updater(clock), Path.Combine(Path.GetTempPath(), $"ombra-test-{Guid.NewGuid():N}.json"));
+        dm.Start(); clock.Advance(1);
+        var win = new SettingsWindow(app); win.OpenForTest();
+        using var off = new Offscreen(880, 660);
+        void Draw() { for (int i = 0; i < 5; i++) { off.Draw(ctx => win.DrawForTest(ctx, 880, 660)); win.UxForTest.Step(1 / 60.0); } }
+        win.GoTo("Dimming"); Draw();
+        var sw = win.UxForTest.Zones.FirstOrDefault(z => z.Id == "t:bright");
+        True(sw != null, "the switch is on the Dimming page");
+        sw.Click(); clock.Advance(1); Draw();
+        Eq(true, app.Cfg.SetBrightness, "on");
+        Eq(65, app.Cfg.Plugged.Bright, "plugged in"); Eq(65, app.Cfg.Battery.Bright, "on battery");
+        Eq(65, hw.Level, "the screen");
+        sys.Battery = true; dm.Reconfigure(); clock.Advance(1);
+        Eq(65, hw.Level, "and the same when unplugged, until a level is chosen");
     }
 
     [Scenario("energy saver lowering a dimmed display isn't taken for someone's wish: it stays dimmed and comes back to its own brightness (the scaled-down level was kept as the new one)")]

@@ -167,6 +167,7 @@ public sealed class Dimmer
             s.Shade.Drifted += (sh, v) => { var st = Displays.FirstOrDefault(x => x.Shade == sh); if (st != null) { st.LastActive = Ui.Clock.Now; st.Stage = Stage.Awake; } Changed?.Invoke(); };
             s.Shade.Changed += _ => Changed?.Invoke();
             s.Shade.PowerJustChanged = () => { WatchPower(); return Ui.Clock.Now - powerAt < PowerSettles; };
+            s.Shade.EnergySaver = () => sys.EnergySaver;
             s.Shade.ForceOverlay = c.Prefs(d.Key).Method == "overlay";
             c.Prefs(d.Key).Name = d.Name;
             Displays.Add(s);
@@ -274,8 +275,44 @@ public sealed class Dimmer
         power = now; powerAt = Ui.Clock.Now;
         Log.I("power", $"{(now.OnBattery switch { true => "on battery", false => "plugged in", _ => "power source unknown" })}{(now.EnergySaver ? ", energy saver on" : "")}");
         // whoever pulled the plug is at the laptop: with the battery's shorter wait already up, it went dark in their hands
-        if (was.battery != now.OnBattery) foreach (var d in Displays) if (d.Stage == Stage.Awake) d.LastActive = powerAt;
+        // and whoever plugs it in is too, so its screen comes back, however long ago it was used
+        if (was.battery == now.OnBattery) return;
+        bool pluggedIn = was.battery == true && now.OnBattery == false, all = !cfg().EachDisplayOnItsOwn;
+        foreach (var d in Displays)
+        {
+            if (pluggedIn && (d.Info.Internal || all)) { d.LastActive = powerAt; d.Forced = false; }
+            else if (d.Stage == Stage.Awake) d.LastActive = powerAt;
+        }
     }
+
+    /// <summary>
+    /// The brightness last set on a display for a power source. It's set once for each: changed by hand after that,
+    /// it stays as changed until the charger goes in or out again.
+    /// </summary>
+    readonly Dictionary<string, (bool battery, int level)> brightFor = new();
+
+    void SetBrightness(Config c)
+    {
+        int? want = c.Bright(power.battery);
+        if (want is not int level) { brightFor.Clear(); return; }
+        var now = (power.battery == true, level);
+        foreach (var d in Displays)
+        {
+            if (!d.Info.Internal || !d.Probed || !d.Shade.HasHardware) continue;
+            if (brightFor.TryGetValue(d.Info.Key, out var was) && was == now) continue;
+            brightFor[d.Info.Key] = now;
+            Log.I("dimmer", $"{d.Info.Name}: brightness set to {level}%, as chosen for {(now.Item1 ? "battery" : "plugged in")}");
+            d.Shade.SetNormal(level);
+        }
+    }
+
+    DisplayState Panel => Displays.FirstOrDefault(d => d.Info.Internal && d.Shade.HasHardware);
+    /// <summary>There's a laptop screen here whose brightness can be set.</summary>
+    public bool HasPanel => Panel != null;
+    /// <summary>The laptop screen's own brightness now (null if there's none to read).</summary>
+    public void ReadPanel(Action<int?> done) { if (Panel is { } p) p.Shade.ReadNormal(done); else done(null); }
+    /// <summary>Shows a brightness on the laptop's screen while its slider is dragged.</summary>
+    public void TryPanel(int level) => Panel?.Shade.SetNormal(level);
 
     void Schedule(double seconds) { Ui.Cancel(ref timer); timer = Ui.After(seconds, Tick); }
 
@@ -303,6 +340,7 @@ public sealed class Dimmer
         var c = cfg();
         WatchPower();
         var prof = c.Active(power.battery == true);
+        SetBrightness(c);
         SampleInput(now, c);
         var fullscreen = SafeFullscreen();
         // Windows says only that some app wants the screen kept on, not which screen. The video is taken to be
@@ -335,8 +373,8 @@ public sealed class Dimmer
             var stage = hold != Hold.None ? Stage.Awake
                 : prof.Deep && idle >= prof.DeepAfter ? Stage.Deep
                 : idle >= prof.DimAfter ? Stage.Dim : Stage.Awake;
-            // plugging in brought it back (the longer wait isn't up yet): someone's there, so that wait starts now.
-            // It went on from before, and the display dimmed again seconds later
+            // plugging in brought another display back (the longer wait isn't up yet): someone's there, so that wait
+            // starts now. It went on from before, and the display dimmed again seconds later
             if (stage == Stage.Awake && d.Stage != Stage.Awake && d.LastActive < powerAt) { d.LastActive = now; idle = 0; }
             if (stage != d.Stage)
             {

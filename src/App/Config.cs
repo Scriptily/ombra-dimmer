@@ -15,6 +15,9 @@ public sealed class Profile
     /// <summary>Seconds of no activity, counted from the last activity (not from the first dim), before the deeper stage.</summary>
     public double DeepAfter { get; set; } = 600;
     public int DeepLevel { get; set; } = 10;
+    /// <summary>The laptop screen's own brightness on this power source (see <see cref="Config.SetBrightness"/>); null until chosen.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Bright { get; set; }
 
     public Profile Clone() => (Profile)MemberwiseClone();
 
@@ -28,6 +31,7 @@ public sealed class Profile
         DimLevel = Math.Clamp(DimLevel, 5, 90);
         // the deeper stage is darker than the first, or it isn't a deeper stage
         DeepLevel = Math.Clamp(DeepLevel, 0, Math.Max(0, DimLevel - 5));
+        if (Bright is int b) Bright = Math.Clamp(b, 5, 100);   // never a black screen
     }
 }
 
@@ -57,6 +61,11 @@ public sealed class Config
     public Profile Plugged { get; set; } = new();
     public Profile Battery { get; set; } = new() { DimAfter = 60, DimLevel = 20, DeepAfter = 300, DeepLevel = 5 };
     public bool UseBatteryProfile { get; set; } = true;
+    /// <summary>
+    /// Set the laptop screen's brightness when the charger goes in or out. Windows keeps a level for each too, but
+    /// writes both whenever an app sets the brightness, so with Ombra dimming they end up the same.
+    /// </summary>
+    public bool SetBrightness { get; set; }
     /// <summary>"gentle", "quick" or "none": how dimming fades out. Waking always fades in quickly.</summary>
     public string Fade { get; set; } = "gentle";
     /// <summary>Only read from settings saved before each display had its own switch (then: "dim all of them").</summary>
@@ -76,6 +85,9 @@ public sealed class Config
     public bool AutoUpdate { get; set; } = true;
 
     public Profile Active(bool onBattery) => onBattery && UseBatteryProfile ? Battery : Plugged;
+
+    /// <summary>The brightness the laptop's screen should have on this power source, or null to leave it alone.</summary>
+    public int? Bright(bool? onBattery) => !SetBrightness || !UseBatteryProfile || onBattery is not bool b ? null : (b ? Battery : Plugged).Bright;
 
     [JsonIgnore] public double FadeOutSeconds => Fade switch { "none" => 0, "quick" => 0.6, _ => 2.0 };
     public const double FadeInSeconds = 0.25;

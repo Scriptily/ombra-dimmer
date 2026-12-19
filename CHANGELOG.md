@@ -9,8 +9,19 @@ GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- A laptop's screen can have one brightness on battery and another plugged in.
+  Turn on "Set the laptop's brightness" in Settings -> Dimming, and Ombra
+  switches between them when you plug in or unplug.
+
 ### Changed
 
+- Plugging in the charger wakes a dimmed laptop screen, even while you work on
+  another display.
+- "Each display on its own" in Settings -> Displays is now "Working on one
+  display", with both choices spelled out: keep only that one awake, or all of
+  them. It works as before.
 - Without a graphics card to draw with (a virtual machine, a missing driver),
   each frame of Settings takes half to a quarter of the time, so scrolling is
   smoother there. Nothing looks different.

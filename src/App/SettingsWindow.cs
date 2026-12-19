@@ -898,6 +898,7 @@ public sealed unsafe partial class SettingsWindow
     static double[] WaitStops => Config.WaitStops;
     static readonly double[] LevelStops = Enumerable.Range(1, 18).Select(i => i * 5.0).ToArray();            // 5% ... 90%
     static readonly double[] DeepLevelStops = Enumerable.Range(0, 18).Select(i => i * 5.0).ToArray();        // 0% ... 85%
+    static readonly double[] BrightStops = Enumerable.Range(1, 20).Select(i => i * 5.0).ToArray();           // 5% ... 100%
     bool editBattery;
     long previewEnd;
 
@@ -919,6 +920,23 @@ public sealed unsafe partial class SettingsWindow
                 Seg(L, "edit", "Showing the settings for", null, new[] { "Plugged in", "On battery" }, new[] { "ac", "dc" }, editBattery && work.UseBatteryProfile ? "dc" : "ac", v => { editBattery = v == "dc"; dirty = true; });
         }
         var p = editBattery && work.UseBatteryProfile ? work.Battery : work.Plugged;
+        if (app.Sys.HasBattery && app.Dimmer.HasPanel)
+        {
+            L.Header("Brightness");
+            using (When("bright", work.UseBatteryProfile))
+                Toggle(L, "bright", "Set the laptop's brightness", "Each time you plug in or unplug", work.SetBrightness, v =>
+                {
+                    work.SetBrightness = v;
+                    // both start at the brightness it has, so turning this on changes nothing yet
+                    if (v && (work.Plugged.Bright == null || work.Battery.Bright == null))
+                        app.Dimmer.ReadPanel(n => { if (n == null) return; work.Plugged.Bright ??= n; work.Battery.Bright ??= n; Changed(); });
+                }, "With this off, the screen keeps the same brightness on battery and plugged in. With it on, you can still change the brightness by hand at any time: that lasts until you next plug in or unplug.");
+            using (When("bright2", work.UseBatteryProfile && work.SetBrightness))
+                Stops(L, "brightlevel", editBattery && work.UseBatteryProfile ? "On battery" : "Plugged in", "While you're using it", p.Bright ?? 80, BrightStops, v => $"{v:0}%", v => p.Bright = (int)v, (v, fin) =>
+                {
+                    if (!fin && editBattery == (app.Sys.OnBattery == true)) app.Dimmer.TryPanel((int)v);
+                });
+        }
         L.Header("Dim");
         Stops(L, "after", "Dim after", "How long a display goes unused first", p.DimAfter, WaitStops, Minutes, v => p.DimAfter = v);
         Stops(L, "level", "Dim to", "Of the brightness it had. Drag to see it", p.DimLevel, LevelStops, v => $"{v:0}%", v => p.DimLevel = (int)v, PreviewLevel);
@@ -991,8 +1009,8 @@ public sealed unsafe partial class SettingsWindow
         L.End();
         L.Note("Its brightness turns the display's own light down, saving power and, on OLED screens, wear. A dark overlay works on any display, TVs included.");
         L.Header("What keeps a display awake");
-        Toggle(L, "own", "Each display on its own", "Using one display doesn't keep the others awake", work.EachDisplayOnItsOwn, v => work.EachDisplayOnItsOwn = v,
-            "Ombra watches where the pointer is and which window you're typing in. A display you aren't using dims even while you work on another.");
+        Seg(L, "own", "Working on one display", "Keeps only that one awake, or all of them", new[] { "That one", "All of them" }, new[] { "own", "all" }, work.EachDisplayOnItsOwn ? "own" : "all", v => work.EachDisplayOnItsOwn = v == "own",
+            "That one: the displays you aren't using dim while you work on another. All of them: nothing dims until you've stopped using every display, the ones Ombra doesn't dim included. Ombra goes by where the pointer is and which window you're typing in.");
         Toggle(L, "video", "Videos and games", "While they play", work.AwakeForVideo, v => work.AwakeForVideo = v,
             "Video players, browsers and most games ask Windows to keep the screen on while they play. Ombra keeps the display showing them awake: the one they fill, or the one with the window you last used. A paused video stops asking, so its display dims.");
         Toggle(L, "fs", "Anything full screen", "Even when nothing plays, like a paused video", work.AwakeForFullscreen, v => work.AwakeForFullscreen = v);

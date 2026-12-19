@@ -15,6 +15,7 @@
     "DeepLevel": 5
   },
   "UseBatteryProfile": true,
+  "SetBrightness": false,
   "Fade": "gentle",
   "AllDisplays": true,
   "Displays": {},

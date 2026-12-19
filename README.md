@@ -19,7 +19,8 @@
 
 Ombra works with laptop screens, monitors and TVs, and each one dims on its
 own: the display you aren't using goes dark while you keep working on the
-other. Laptop panels and monitors that support DDC/CI have their brightness
+other, or they all stay awake until you stop, if you prefer. A laptop can dim
+differently on battery, and have its own brightness there. Laptop panels and monitors that support DDC/CI have their brightness
 turned down. A TV, or anything else without a brightness control, gets a dark
 overlay instead. Ombra sits in the tray in a few megabytes of memory, and it
 leaves a display alone while a full-screen game or video plays on it.

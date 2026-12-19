@@ -58,7 +58,9 @@ public sealed class Shade : IDisposable
     bool viaHardware;
     int lastSet = -1;
     double fadeFrom = 1, fadeStart, fadeDur;
-    long animTimer, driftTimer, confirmTimer, raiseTimer;
+    long animTimer, driftTimer, confirmTimer, raiseTimer, chosenTimer;
+    /// <summary>A brightness to come back to, asked for while the display's own was still being read.</summary>
+    int? chosen;
     int fadeSteps;
     /// <summary>
     /// How often a dark overlay is put back on top. A click on the taskbar, or a notification, brings that
@@ -87,6 +89,54 @@ public sealed class Shade : IDisposable
 
     /// <summary>The charger or energy saver switched a moment ago: Windows changes the brightness by itself then.</summary>
     public Func<bool> PowerJustChanged = () => false;
+    public Func<bool> EnergySaver = () => false;
+    /// <summary>How long after setting a brightness for the charger going in or out it's looked at again.</summary>
+    public const double ChosenCheck = 2.0;
+
+    /// <summary>
+    /// The display's own brightness from now on: set at once while it's awake, and what a dimmed one is dimmed from
+    /// and comes back to.
+    /// </summary>
+    public void SetNormal(int level)
+    {
+        if (hw == null) return;
+        Ui.Cancel(ref chosenTimer);
+        if (Normal == null && reading) { chosen = level; return; }
+        if (viaHardware && Normal != null)
+        {
+            Normal = level;
+            Journal.Set(Info.Key, level);
+            if (reading || animTimer != 0) return;   // the fade's next step goes by it
+            Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer);
+            settled = -1;
+            Apply(true);
+            Arrived();
+            return;
+        }
+        var q = hw;
+        q.Set(level);
+        // Windows brings back a level of its own as the charger switches, sometimes after this one
+        chosenTimer = Ui.After(ChosenCheck, () =>
+        {
+            chosenTimer = 0;
+            if (hw != q || Normal != null || reading || !PowerJustChanged()) return;
+            q.Read(v =>
+            {
+                // energy saver turning it down is Windows saving power, not a level to fight
+                if (hw != q || Normal != null || reading || EnergySaver() || v is not int got || Math.Abs(got - level) < DriftTolerance) return;
+                Log.I("shade", $"{Info.Name}: Windows set it to {got}% with the power change; {level}% again");
+                q.Set(level);
+            });
+        });
+    }
+
+    /// <summary>The display's own brightness now, not what it's dimmed to; null if it can't be read.</summary>
+    public void ReadNormal(Action<int?> done)
+    {
+        if (Normal != null || hw == null) done(Normal); else hw.Read(done);
+    }
+
+    void SetChosen() { if (chosen is int c) { chosen = null; hw?.Set(c); } }
 
     /// <summary>The probe found the display's brightness control (or none: null).</summary>
     public void Attach(IHardwareQueue queue, string kind)
@@ -149,6 +199,7 @@ public sealed class Shade : IDisposable
                     reading = false; readToken++;
                     Log.W("shade", $"{Info.Name}: its brightness didn't answer in {ReadTimeout:0} s; using the overlay this time");
                     hwFailed = true; viaHardware = false;
+                    SetChosen();
                     StartFade(Target, seconds);
                 });
                 hw.Read(v =>
@@ -160,12 +211,14 @@ public sealed class Shade : IDisposable
                     {
                         Log.W("shade", $"{Info.Name}: couldn't read its brightness; using the overlay this time");
                         hwFailed = true; viaHardware = false;
+                        SetChosen();
                     }
                     else
                     {
-                        Normal = n; lastSet = n;   // it's at n now: no need to write that again
+                        lastSet = n;   // it's at n now: no need to write that again
+                        Normal = chosen ?? n; chosen = null;
                         // on disk before the first step down: if Ombra dies now, the next start puts it back
-                        Journal.Set(Info.Key, n);
+                        Journal.Set(Info.Key, Normal);
                         Log.I("shade", $"{Info.Name}: was at {n}%");
                     }
                     StartFade(Target, seconds);
@@ -354,7 +407,8 @@ public sealed class Shade : IDisposable
     /// <summary>Back to full at once, waiting for the hardware (quitting, sleep, sign-out, lock).</summary>
     public void RestoreNow(int timeoutMs = 2500)
     {
-        Ui.Cancel(ref animTimer); Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer); Ui.Cancel(ref readTimer); Ui.Cancel(ref raiseTimer);
+        Ui.Cancel(ref animTimer); Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer); Ui.Cancel(ref readTimer); Ui.Cancel(ref raiseTimer); Ui.Cancel(ref chosenTimer);
+        SetChosen();
         reading = false; readToken++; settled = -1;
         if (Normal is int n && hw != null)
         {

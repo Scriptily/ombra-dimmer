@@ -176,6 +176,21 @@ public static partial class Scenarios
         Eq(Stage.Awake, r["monitor"].Stage, "monitor");
     }
 
+    [Scenario("working on a display Ombra doesn't dim: with 'all of them' the others stay awake until it's idle too, with 'that one' they dim")]
+    public static void WorkingElsewhere()
+    {
+        foreach (bool own in new[] { false, true })
+        {
+            var r = Desk(TwoDisplays, c => { c.EachDisplayOnItsOwn = own; c.Prefs("monitor").Dim = false; });
+            r.Sys.Fg = r["monitor"].Info.Monitor;
+            for (int i = 0; i < 60; i++) { r.Sys.MoveTo(2000 + i * 10, 300); r.Wait(5); }
+            Eq(own ? Stage.Dim : Stage.Awake, r["laptop"].Stage, $"own {own}: the laptop, five minutes into work on the monitor");
+            r.Wait(125);
+            Eq(Stage.Dim, r["laptop"].Stage, $"own {own}: the laptop, once nothing is in use");
+            Eq(60, r.Hw("monitor").Level, $"own {own}: the monitor is never dimmed");
+        }
+    }
+
     [Scenario("a monitor over DDC/CI fades in a few big steps, not dozens of slow writes")]
     public static void DdcFewSteps()
     {
@@ -566,7 +581,7 @@ public static partial class Scenarios
         string f = Path.Combine(Path.GetTempPath(), $"ombra-cfg-{Guid.NewGuid():N}.json");
         var c = new Config { Fade = "quick", EachDisplayOnItsOwn = false };
         c.Prefs("a").Dim = false; c.Prefs("b").Method = "overlay";
-        c.Battery.DimLevel = 15;
+        c.Battery.DimLevel = 15; c.SetBrightness = true; c.Battery.Bright = 55;
         c.Save(f);
         var d = Config.Load(f);
         Eq(null, d.AllDisplays, "the old setting isn't written back");
@@ -574,6 +589,8 @@ public static partial class Scenarios
         Eq(false, d.Prefs("a").Dim, "a");
         Eq("overlay", d.Prefs("b").Method, "b");
         Eq(15, d.Battery.DimLevel, "battery level");
+        Eq(55, d.Bright(true), "brightness on battery");
+        Eq(null, d.Bright(false), "none chosen while plugged in");
         Eq(false, d.EachDisplayOnItsOwn, "each on its own");
     }
 

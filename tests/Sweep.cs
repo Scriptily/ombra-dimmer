@@ -69,11 +69,12 @@ public static partial class Scenarios
             Deep = r.Next(2) == 0,
             DeepAfter = Config.WaitStops[r.Next(Config.WaitStops.Length)],
             DeepLevel = r.Next(0, 60),
+            Bright = r.Next(4) == 0 ? null : r.Next(5, 101),
         };
         var c = new Config
         {
             Plugged = P(), Battery = P(),
-            UseBatteryProfile = r.Next(2) == 0,
+            UseBatteryProfile = r.Next(2) == 0, SetBrightness = r.Next(2) == 0,
             Fade = new[] { "gentle", "quick", "none" }[r.Next(3)],
             EachDisplayOnItsOwn = r.Next(2) == 0,
             AwakeForFullscreen = r.Next(2) == 0,
@@ -89,7 +90,7 @@ public static partial class Scenarios
 
     static string Differs(Config c)
     {
-        string Pr(Profile p) => $"{p.DimAfter:0}s->{p.DimLevel}%" + (p.Deep ? $", {p.DeepAfter:0}s->{p.DeepLevel}%" : "");
+        string Pr(Profile p) => $"{(c.SetBrightness && p.Bright != null ? $"at {p.Bright}%, " : "")}{p.DimAfter:0}s->{p.DimLevel}%" + (p.Deep ? $", {p.DeepAfter:0}s->{p.DeepLevel}%" : "");
         return $"plugged {Pr(c.Plugged)}; battery {Pr(c.Battery)} (used: {c.UseBatteryProfile}); fade {c.Fade}; own {c.EachDisplayOnItsOwn}; " +
             $"fullscreen {c.AwakeForFullscreen}; video {c.AwakeForVideo}; " +
             string.Join(", ", c.Displays.Select(kv => $"{kv.Key} {(kv.Value.Dim ? "on" : "off")} {kv.Value.Method}"));
@@ -225,7 +226,14 @@ public static partial class Scenarios
             bool Dims(string k) => !cfg.Displays.TryGetValue(k, out var dp) || dp.Dim;
             Profile Active() => sys.OnBattery == true && cfg.UseBatteryProfile ? cfg.Battery : cfg.Plugged;
 
-            at("start"); Run(1); Pages();
+            // the laptop's own brightness, where the settings choose one for the power source: what it comes back to from then on
+            void Chosen()
+            {
+                offSince.Clear();
+                if (cfg.SetBrightness && cfg.UseBatteryProfile && Active().Bright is int b) levels["laptop"] = b;
+            }
+
+            at("start"); Chosen(); Run(1); Pages();
 
             // the wait: nothing dims early, and everything switched on dims once the right profile's wait is up
             at("the wait"); sys.Click(); Run(0.5);
@@ -262,7 +270,7 @@ public static partial class Scenarios
             at("power changes while dimmed");
             Run(p.DimAfter + 2 + cfg.FadeOutSeconds, 0.25);
             sys.Battery = !(sys.Battery == true);
-            dm.Reconfigure(); Run(3);
+            Chosen(); dm.Reconfigure(); Run(3);
             WakeAll(); AllBack("after the power source changed while dimmed");
 
             // a video playing (Windows asked to keep the screen on)
@@ -284,7 +292,7 @@ public static partial class Scenarios
             at("settings changed while dimmed");
             Run(Active().DimAfter + 2 + cfg.FadeOutSeconds, 0.25);
             var next = RandomConfig(r);
-            app.Apply(next); cfg = app.Cfg; Run(3);
+            app.Apply(next); cfg = app.Cfg; Chosen(); Run(3);
             Pages();
             WakeAll(); AllBack("after settings changed while dimmed");
 
