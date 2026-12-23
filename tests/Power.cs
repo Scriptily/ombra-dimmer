@@ -795,11 +795,13 @@ public static partial class Scenarios
         bool Here(string k) => dm.Displays.Any(d => d.Info.Key == k);
         DisplayState D(string k) => dm.Displays.First(d => d.Info.Key == k);
         // what the laptop's brightness should be: the last level chosen for the power source, or set by hand since
+        var given = new HashSet<int>();
         void Chosen()
         {
+            given.Add(own);
             if (!Here("laptop")) return;
             if (p.App.Cfg.Bright(sys.Battery) is not int level) { last = null; return; }
-            if (last != (sys.Battery == true, level)) { own = level; last = (sys.Battery == true, level); }
+            if (last != (sys.Battery == true, level)) { own = level; last = (sys.Battery == true, level); given.Add(own); }
         }
         void Wait(double s) { clock.Advance(s, s > 8 ? 0.05 : 0.01); }
         void Settled(string when)
@@ -861,6 +863,8 @@ public static partial class Scenarios
                     var before = D("laptop").Stage; Wait(3.5);
                     if (D("laptop").Stage != before || D("laptop").Shade.Moving || dm.Previewing) { what = "waited"; break; }
                     int to = r.Next(5, 101); if (Math.Abs(to - panel.Level) < 8) to = panel.Level > 50 ? panel.Level - 20 : panel.Level + 20;
+                    // a percent or two from a level Ombra set, it can't be told from a panel that rounds: taken for that level
+                    while (given.Any(g => Math.Abs(to - g) is 1 or 2)) to = to > 90 ? 5 : to + 3;
                     what = $"brightness keys to {to} ({before})"; panel.Level = own = to; Wait(5);
                     break;
                 }
