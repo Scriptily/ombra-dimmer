@@ -48,6 +48,14 @@ renamed 1.0. Each release's section below is also its GitHub release notes.
   sign-in task again at every start.
 - The tray's "dims after" time is updated when you plug in or unplug.
 
+### VirusTotal
+
+1 of 70 security vendors flagged `OmbraSetup.exe` on 2026-12-23. [Full report](https://www.virustotal.com/gui/file/2dea6bafdd6bc34b2ba3a72c3836299da214a1bf639881bbc5ac20077009eb09)
+
+- Bkav: W32.Malware.11116970
+
+The setup isn't code-signed yet, and a new unsigned program often trips a few engines' heuristics. The source and the build are public, and the SHA-256 in the release notes is the file this report covers.
+
 ## [1.3] - 2026-12-19
 
 ### Added
