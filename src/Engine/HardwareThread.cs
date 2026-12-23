@@ -94,7 +94,7 @@ public sealed class HardwareThread : IHardwareQueue
             lock (gate)
             {
                 if (jobs.Count == 0 && !stop) continue;
-                if (stop && jobs.Count == 0) return;
+                if (stop && jobs.Count == 0) break;
                 job = jobs.Dequeue();
                 // a set with newer sets behind it is skipped (unless someone is waiting on it)
                 if (!job.read && job.wait == null && job.setDone == null && jobs.Count > 0 && jobs.Peek() is { read: false } next) { continue; }
@@ -127,11 +127,10 @@ public sealed class HardwareThread : IHardwareQueue
                 if (ms >= SlowMs) Log.W("brightness", $"{name}: {doing} took {ms:0} ms");
             }
         }
+        // let go of here, with nothing using it: from the UI thread it could be freed in the middle of a call
+        try { (dev as IDisposable)?.Dispose(); } catch (Exception ex) { Log.D("brightness", $"{name}: {ex.Message}"); }
     }
 
-    public void Dispose()
-    {
-        lock (gate) { stop = true; Monitor.Pulse(gate); }
-        (dev as IDisposable)?.Dispose();
-    }
+    /// <summary>Finishes what's queued, then lets go of the display's control. Doesn't wait for it.</summary>
+    public void Dispose() { lock (gate) { stop = true; Monitor.Pulse(gate); } }
 }

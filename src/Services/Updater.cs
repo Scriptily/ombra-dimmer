@@ -69,9 +69,12 @@ public sealed class Updater
         http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
     }
 
-    public void Start()
+    /// <param name="afterFailedUpdate">the setup couldn't replace the files and started this copy again: trying at once
+    /// would download it, close Ombra and fail once more, over and over</param>
+    public void Start(bool afterFailedUpdate = false)
     {
-        Schedule(45);   // let startup settle first
+        if (afterFailedUpdate) Log.W("update", "the last update couldn't be installed (see setup.log); trying again tomorrow");
+        Schedule(afterFailedUpdate ? CheckEvery : 45);   // let startup settle first
         // setups downloaded for earlier updates stayed in the temp folder, one per version
         try
         {
@@ -83,6 +86,10 @@ public sealed class Updater
 
     /// <summary>How often it looks again after the check at startup: once a day (it was every six hours).</summary>
     public const double CheckEvery = 24 * 3600;
+    /// <summary>And after one that didn't get through: a laptop is often offline just after signing in or waking.</summary>
+    public const double RetryEvery = 3600;
+    /// <summary>A download with nothing coming in for this long (seconds) has stalled.</summary>
+    internal double Stalled = 30;
 
     void Schedule(double seconds) { Ui.Cancel(ref timer); timer = Ui.After(seconds, () => _ = CheckAsync(false)); }
 
@@ -106,7 +113,7 @@ public sealed class Updater
             var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repo}/releases?per_page=30");
             req.Headers.Accept.ParseAdd("application/vnd.github+json");
             using var resp = await http.SendAsync(req).ConfigureAwait(false);
-            if (resp.StatusCode is System.Net.HttpStatusCode.Forbidden or (System.Net.HttpStatusCode)429) { Set("GitHub asked to wait; will retry later"); return; }
+            if (resp.StatusCode is System.Net.HttpStatusCode.Forbidden or (System.Net.HttpStatusCode)429) { Set("GitHub asked to wait; will retry later"); Ui.Post(() => Schedule(RetryEvery)); return; }
             resp.EnsureSuccessStatusCode();
             var arr = JsonNode.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false)) as JsonArray;
             var best = Latest(arr);
@@ -130,8 +137,13 @@ public sealed class Updater
                 var buf = new byte[1 << 16];
                 long done = 0; double shown = 0; int n;
                 // copied by hand to show how far it's got (the app's ring, Settings' status)
-                while ((n = await src.ReadAsync(buf).ConfigureAwait(false)) > 0)
+                // the client's own time limit ends with the headers: a connection that went quiet after them (Wi-Fi
+                // dropped, the PC slept) was waited on for good, and no later check could start
+                using var quiet = new CancellationTokenSource();
+                while (true)
                 {
+                    quiet.CancelAfter(TimeSpan.FromSeconds(Stalled));
+                    if ((n = await src.ReadAsync(buf, quiet.Token).ConfigureAwait(false)) == 0) break;
                     await fs.WriteAsync(buf.AsMemory(0, n)).ConfigureAwait(false);
                     done += n;
                     if (total > 0 && (double)done / total - shown >= 0.02) { shown = Progress = (double)done / total; Set($"Downloading v{Short(ver)}… {shown * 100:0}%"); }
@@ -160,7 +172,7 @@ public sealed class Updater
             Set($"Installing v{Short(ver)}…");
             Ui.Post(() => Installing?.Invoke(ver));
         }
-        catch (Exception ex) { Log.W("update", "check failed: " + ex.Message); Set("Couldn't reach GitHub; will retry later"); }
+        catch (Exception ex) { Log.W("update", "check failed: " + ex.Message); Set("Couldn't reach GitHub; will retry later"); Ui.Post(() => Schedule(RetryEvery)); }
         finally
         {
             busy = false;

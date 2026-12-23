@@ -72,6 +72,9 @@ public sealed unsafe partial class SetupWizard
         return (installed != null && to > installed, to, installed != null && mine >= installed);
     }
 
+    /// <summary>When GitHub's newest can't be downloaded: this setup's own version, for a first install or over an older one.</summary>
+    internal static bool StandsIn(Version installed, Version mine) => installed == null || mine > installed;
+
     readonly List<SetupStep> steps = new();
     volatile bool installing, finished, anyFailed, uninstalled;
     readonly string installedExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ombra", "Ombra.exe");
@@ -268,7 +271,8 @@ public sealed unsafe partial class SetupWizard
             }
             case Win32.WM_MOUSELEAVE: ux.Leave(); dirty = true; return 0;
             case Win32.WM_LBUTTONDOWN: Win32.SetCapture(hwnd); ux.Down(X(), Y()); dirty = true; return 0;
-            case Win32.WM_LBUTTONUP: Win32.ReleaseCapture(); ux.Up(X(), Y()); dirty = true; return 0;
+            case Win32.WM_LBUTTONUP: ux.Up(X(), Y()); Win32.ReleaseCapture(); dirty = true; return 0;
+            case Win32.WM_CAPTURECHANGED: ux.CancelPress(); dirty = true; return 0;
             // Esc closes the setup when it's let go, not pressed: closed on the press, the release went to the
             // window behind
             case Win32.WM_KEYDOWN when w == 0x1B: escDown = !installing; return 0;
@@ -459,16 +463,20 @@ public sealed unsafe partial class SetupWizard
 
     void Done(Canvas c, Box a)
     {
-        if (uninstalled)
-        {
-            Title(c, a, anyFailed ? "Mostly removed" : "Ombra was removed",
-                wipeData ? "Its program, its start with Windows, its shortcut and your settings are gone." : "Your settings are kept in case you install it again.");
-        }
-        else Title(c, a, anyFailed ? "Ombra is installed, with a note" : "Ombra is ready",
-            "It waits in the tray, by the clock. Click its icon there to open it.");
+        var (title, sub) = Outcome(uninstalled, anyFailed, installed != null, wipeData);
+        Title(c, a, title, sub);
         float y = a.Y + 90;
         lock (steps) foreach (var s in steps) { Line(c, a.X, y, a.W, s.State, s.Title, s.Detail); y += 52; }
     }
+
+    /// <summary>What the last page says. A failed install said "Ombra is installed" and pointed to an icon that wasn't there.</summary>
+    internal static (string title, string sub) Outcome(bool uninstalled, bool failed, bool had, bool wiped) => (uninstalled, failed) switch
+    {
+        (true, true) => ("Ombra wasn't fully removed", "Try again, or remove it from Windows' Settings -> Apps -> Installed apps."),
+        (true, false) => ("Ombra was removed", wiped ? "Its program, its start with Windows, its shortcut and your settings are gone." : "Your settings are kept in case you install it again."),
+        (false, true) => had ? ("That didn't work", "The Ombra you had should still be there. Run this setup again to retry.") : ("Ombra wasn't installed", "Run this setup again to retry."),
+        _ => ("Ombra is ready", "It waits in the tray, by the clock. Click its icon there to open it."),
+    };
 
     void Buttons(Canvas c, float W, float H)
     {
@@ -558,8 +566,15 @@ public sealed unsafe partial class SetupWizard
                 {
                     Set(app, StepState.Running, $"Downloading {Services.Updater.Short(latestOnline)} from GitHub");
                     var (file, err) = SetupChecks.DownloadVerified(onlineUrl, onlineSha, latestOnline);
-                    if (file == null) Set(app, StepState.Running, "Download failed (" + err + "); installing this version instead");
-                    else runSetup = file;
+                    if (file != null) runSetup = file;
+                    // this setup's own version instead, unless that's older than what's here: that took Ombra back a version
+                    else if (StandsIn(installed, mine)) Set(app, StepState.Running, "Download failed (" + err + "); installing this version instead");
+                    else
+                    {
+                        Log.W("wizard", "update download failed: " + err);
+                        Set(app, StepState.Failed, "Download failed: " + err); exitCode = 1; anyFailed = true;
+                        return;
+                    }
                 }
                 Set(app, StepState.Running, "Copying files");
                 var (code, _) = SetupChecks.Run(runSetup, "/silent /nolaunch" + (optAutostart ? "" : " /noautostart"), 5 * 60 * 1000);
@@ -567,8 +582,7 @@ public sealed unsafe partial class SetupWizard
                 else { Set(app, StepState.Failed, "Setup failed (" + code + "); details in setup.log"); exitCode = 1; anyFailed = true; }
             }
             catch (Exception ex) { Log.E("wizard", "install failed", ex); anyFailed = true; if (exitCode != 0) exitCode = 1; }
-            installing = false; finished = true;
-            Ui.Post(() => dirty = true);
+            finally { installing = false; finished = true; Ui.Post(() => dirty = true); }
         });
     }
 }

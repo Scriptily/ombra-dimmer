@@ -17,9 +17,17 @@ public sealed unsafe partial class App
     /// single-instance lock and window name, so it never hands off to, or is quit in place of, the real one.
     /// </summary>
     public static readonly string Instance =
-        Environment.GetEnvironmentVariable("OMBRA_HOME") is { Length: > 0 } h ? "-" + ((uint)StringComparer.OrdinalIgnoreCase.GetHashCode(h)).ToString("x8")
+        Environment.GetEnvironmentVariable("OMBRA_HOME") is { Length: > 0 } h ? "-" + Tag(h)
         : Environment.GetEnvironmentVariable("OMBRA_DEMO") == "1" ? "-demo"
         : Environment.GetEnvironmentVariable("OMBRA_DRYRUN") == "1" ? "-dry" : "";
+    /// <summary>The same for the same folder every time (.NET's own string hashes differ from one run to the next, so two
+    /// copies on one folder never found each other).</summary>
+    internal static string Tag(string folder)
+    {
+        uint x = 2166136261;
+        foreach (char c in folder.ToUpperInvariant()) x = (x ^ c) * 16777619;
+        return x.ToString("x8");
+    }
     public static readonly string MainClass = "Ombra.Main" + Instance;
     public const uint WM_SHOW_EXISTING = Win32.WM_APP + 2, WM_TRAY = Win32.WM_APP + 3;
     /// <summary>The setup asks a running copy to close with this before it replaces the files.</summary>
@@ -136,7 +144,7 @@ public sealed unsafe partial class App
         Updater = new Updater(Ui.Clock) { Cfg = () => Cfg };
         Updater.Changed += () => settings?.Invalidate();
         Updater.Installing += _ => Ui.After(0.3, () => Quit("updating"));
-        Updater.Start();
+        Updater.Start(afterFailedUpdate: args.Contains("--update-failed"));
 
         // opened by hand (Start menu, the setup's last step): show the window; at sign-in: just the tray
         if (!args.Contains(Shared.Autostart.Arg)) OpenSettings();
@@ -146,14 +154,21 @@ public sealed unsafe partial class App
         return 0;
     }
 
+    /// <summary>What's due now: posted work, timers, the window's next frame.</summary>
+    internal void Pump()
+    {
+        if (quitting) return;
+        Ui.Drain();
+        Ui.RunTimers();
+        settings?.Tick();
+    }
+
     void Loop()
     {
         MSG msg;
         while (!quitting)
         {
-            Ui.Drain();
-            Ui.RunTimers();
-            settings?.Tick();
+            Pump();
             if (quitting) break;
             double due = Math.Min(Ui.NextDue(), settings?.NextWake() ?? double.PositiveInfinity);
             uint ms = double.IsPositiveInfinity(due) ? Win32.INFINITE : (uint)Math.Clamp(Math.Ceiling(due * 1000), 0, 3_600_000);
@@ -246,10 +261,13 @@ public sealed unsafe partial class App
         Apply(Cfg);
     }
 
+    /// <summary>Only the real Ombra starts with Windows: a test copy (its own data folder, a dry run, one run from the
+    /// project folder) registering itself would replace the installed one in the sign-in task.</summary>
+    internal static bool RegistersItself(string instance, bool pretend, bool inProject) => instance.Length == 0 && !pretend && !inProject;
+
     void SyncAutostart()
     {
-        // a copy run from the project folder never registers itself to start with Windows
-        if (Environment.ProcessPath == null || Pretend || File.Exists(Path.Combine(Paths.Home, "Ombra.csproj"))) return;
+        if (Environment.ProcessPath == null || !RegistersItself(Instance, Pretend, File.Exists(Path.Combine(Paths.Home, "Ombra.csproj")))) return;
         bool want = Cfg.StartWithWindows; string exe = Environment.ProcessPath;
         // schtasks takes a moment: off the UI thread. Already in place (every launch but the first after an install),
         // nothing is written: rewriting it at every launch is what Defender took for malware persistence

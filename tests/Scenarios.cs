@@ -846,7 +846,7 @@ public static partial class Scenarios
     {
         Eq("1.0", Updater.Short(new Version(1, 0, 0, 0)), "a build of 1.0 reads 1.0");
         Eq("1.0", Updater.Short(new Version(1, 0)), "and so does the tag");
-        Eq("1.0.2", Updater.Short(new Version(1, 0, 2, 0)), "fixes after it show their count");
+        Eq("1.0.2", Updater.Short(new Version(1, 0, 2, 0)), "a fix after it shows its number");
         string sha = new string('a', 64);
         Version Best(params string[] tags) => Updater.Latest(Releases(tags.Select(t => (t, Asset + t, sha, (string)null)).ToArray())).Value.ver;
         Eq(new Version(1, 0, 2), Best("v1.0", "v1.0.2"), "1.0.2 after 1.0");

@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -29,7 +28,7 @@ public sealed class JournalEntry
 /// nothing listed here any more to say so. So the line stays for <see cref="Keep"/>, marked as put back, and
 /// counts only if Windows has started since and the display is darker than it was left.
 /// </summary>
-public static partial class Journal
+public static class Journal
 {
     static readonly object gate = new();
     public static string File = Paths.Journal;
@@ -50,7 +49,8 @@ public static partial class Journal
                 using var doc = JsonDocument.Parse(text);
                 foreach (var p in doc.RootElement.EnumerateObject())
                     // 1.2 and older wrote the level alone
-                    d[p.Name] = p.Value.ValueKind == JsonValueKind.Number ? new JournalEntry { Normal = p.Value.GetInt32() } : p.Value.Deserialize(ConfigJson.Default.JournalEntry);
+                    if ((p.Value.ValueKind == JsonValueKind.Number ? new JournalEntry { Normal = p.Value.GetInt32() } : p.Value.Deserialize(ConfigJson.Default.JournalEntry)) is { } e)
+                        d[p.Name] = e;
                 return d;
             }
             catch (Exception ex) { Log.W("journal", "unreadable, ignored: " + ex.Message); return new(); }
@@ -103,20 +103,9 @@ public static partial class Journal
             try
             {
                 if (d.Count == 0) { System.IO.File.Delete(File); return; }
-                string tmp = File + ".tmp";
-                // all the way to the disk: it's for when the PC stops without warning
-                using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
-                {
-                    f.Write(Shared.Vault.Seal(JsonSerializer.Serialize(d, ConfigJson.Default.DictionaryStringJournalEntry)));
-                    f.Flush(true);
-                }
-                if (!MoveFileExW(tmp, File, REPLACE_EXISTING | WRITE_THROUGH)) System.IO.File.Move(tmp, File, true);
+                Shared.Vault.WriteText(File, JsonSerializer.Serialize(d, ConfigJson.Default.DictionaryStringJournalEntry));   // on the disk itself when this returns
             }
             catch (Exception ex) { Log.W("journal", "couldn't write: " + ex.Message); }
         }
     }
-
-    const uint REPLACE_EXISTING = 1, WRITE_THROUGH = 8;
-    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)] [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool MoveFileExW(string from, string to, uint flags);
 }

@@ -68,7 +68,14 @@ public static class Program
             if (!args.Contains(Shared.Autostart.Arg))
             {
                 nint other = Win32.FindWindowW(App.MainClass, null);
-                if (other != 0) Win32.PostMessageW(other, App.WM_SHOW_EXISTING, 0, 0);
+                if (other != 0)
+                {
+                    // this copy was just opened, so Windows lets it hand on the right to come to the front: without
+                    // it, the window could open behind the others with only its taskbar button flashing
+                    Win32.GetWindowThreadProcessId(other, out uint pid);
+                    Win32.AllowSetForegroundWindow((int)pid);
+                    Win32.PostMessageW(other, App.WM_SHOW_EXISTING, 0, 0);
+                }
             }
             Log.I("app", "already running");
             Log.Flush();

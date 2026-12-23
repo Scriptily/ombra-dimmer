@@ -28,7 +28,7 @@ this is stored or sent.
 
 | Service | When | What it sends | Turn it off |
 |---|---|---|---|
-| [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) | when Ombra starts, once a day, when you press Check now, and when its setup finds Ombra already installed | a request for this project's list of releases, and the download of a newer setup; nothing about you | General -> Update automatically |
+| [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) | when Ombra starts, once a day, every hour while GitHub can't be reached, when you press Check now, and when its setup finds Ombra already installed | a request for this project's list of releases, and the download of a newer setup; nothing about you | General -> Update automatically |
 
 ## Changes Ombra makes to Windows
 
@@ -37,7 +37,8 @@ this is stored or sent.
   signs out or shuts down.
 - On a laptop, it sets the screen to the brightness you chose for plugged in or
   on battery when it starts and when you plug in or unplug (Settings -> Dimming).
-  Windows saves a brightness for each too, and Ombra keeps those the same.
+  Windows saves a brightness for each too, and Ombra sets those to what the
+  screen should show.
 - It starts with Windows through a sign-in task for your account, or a Run
   entry where the task can't be made (General -> Start with Windows).
 - Its setup adds a Start menu shortcut and an entry in Installed apps.

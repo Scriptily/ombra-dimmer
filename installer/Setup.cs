@@ -51,7 +51,9 @@ public static unsafe partial class Setup
                 if (w != 3) return w;
                 Log("the wizard couldn't open; using the plain dialogs");
             }
-            return Install(silent, a.Contains("update"), launch: !a.Contains("nolaunch"), autostart: !a.Contains("noautostart"));
+            bool update = a.Contains("update");
+            try { return Install(silent, update, launch: !a.Contains("nolaunch"), autostart: !a.Contains("noautostart")); }
+            catch { StartAgain(update); throw; }
         }
         catch (Exception ex)
         {
@@ -147,6 +149,24 @@ public static unsafe partial class Setup
         return 0;
     }
 
+    /// <summary>
+    /// The files couldn't be replaced and the old copy is still in place, but it was closed for this: started again,
+    /// or there'd be no Ombra until the next sign-in. It waits a day before trying the update again (--update-failed);
+    /// 1.3 and older don't know to, and would come straight back here every minute, so after an update they stay closed.
+    /// </summary>
+    static void StartAgain(bool update)
+    {
+        try
+        {
+            if (!File.Exists(Exe) || !(update ? Parse(InstalledVersion()) >= new System.Version(1, 3, 1) : wasRunning)) return;
+            Process.Start(new ProcessStartInfo(Exe, Ombra.Shared.Autostart.Arg + " --update-failed") { UseShellExecute = true, WorkingDirectory = Dir });
+            Log("started the installed Ombra again");
+        }
+        catch (Exception ex) { Log("couldn't start the installed Ombra again: " + ex.Message); }
+    }
+
+    static System.Version Parse(string s) => System.Version.TryParse(s, out var v) ? v : new System.Version(0, 0);
+
     static string ConfigFile => Path.Combine(Data, "ombra.config.json");
 
     static void MarkAutostart(bool on)
@@ -172,8 +192,9 @@ public static unsafe partial class Setup
         TryDeleteFile(StartMenuLnk);
         bool wipe = wipeData || !silent && Dialog("Ombra", "Also remove your settings?", $"They're in {Data}. Keep them if you might install Ombra again.", Icon.Question, true, "Remove", "Keep");
         if (wipe) TryDelete(Data);
-        // this exe runs from the program folder: cmd removes it once we've exited
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"{Dir}\"") { CreateNoWindow = true, UseShellExecute = false });
+        // this exe runs from the program folder: cmd removes it once we've exited (from another folder: Windows won't
+        // delete the one a program is working in)
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"{Dir}\"") { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
         Log("uninstalled" + (wipe ? " (settings removed)" : " (settings kept)"));
         return 0;
     }
@@ -194,6 +215,9 @@ public static unsafe partial class Setup
         catch (Exception ex) { Log("restoring brightness failed: " + ex.Message); }
     }
 
+    /// <summary>A copy was open and has been closed for this.</summary>
+    static bool wasRunning;
+
     static void StopRunning()
     {
         // ask nicely first: Ombra puts every display back, saves and exits on this message
@@ -206,6 +230,7 @@ public static unsafe partial class Setup
         });
         foreach (var p in procs)
         {
+            wasRunning = true;
             try { if (!p.WaitForExit(8000)) { Log($"pid {p.Id} didn't exit; ending it"); p.Kill(); p.WaitForExit(3000); } }
             catch { }
         }

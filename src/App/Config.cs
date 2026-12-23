@@ -156,6 +156,7 @@ public sealed class Config
     public static Config Load(string path)
     {
         Config c = null;
+        unread = null;
         try
         {
             if (Shared.Vault.ReadText(path) is { } text) c = JsonSerializer.Deserialize(text, ConfigJson.Default.Config);
@@ -164,17 +165,21 @@ public sealed class Config
         {
             // a broken file is kept aside, never silently thrown away
             Log.W("config", "settings file unreadable, using defaults: " + ex.Message);
-            try { File.Copy(path, path + ".broken", true); } catch { }
+            try { File.Copy(path, path + ".broken", true); } catch { unread = path; }   // another program has it open: done before it's first saved over
         }
         c ??= new Config();
         c.Normalize();
         return c;
     }
 
+    /// <summary>A settings file that couldn't even be copied when it was read: whatever is in it is still to be kept aside.</summary>
+    static string unread;
+
     public void Save(string path)
     {
         try
         {
+            if (unread == path) { if (File.Exists(path)) File.Move(path, path + ".broken", true); unread = null; }
             Shared.Vault.WriteText(path, JsonSerializer.Serialize(this, ConfigJson.Default.Config));
         }
         catch (Exception ex) { Log.W("config", "couldn't save settings: " + ex.Message); }

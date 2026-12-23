@@ -7,7 +7,7 @@ receives any input. The window is captured with PrintWindow.
 
     python tools/shot.py --demo --page Home --out shot.png
     python tools/shot.py --dry --page Displays --click "seg:which1" --out after.png
-    python tools/shot.py --demo --steps "Home;click dimnow;wait 3;shot a.png;click sec:1;shot b.png"
+    python tools/shot.py --demo --page Home --steps "click dimnow;wait 3;shot a.png;click sec:1;shot b.png"
 """
 import argparse, ctypes, ctypes.wintypes as wt, os, pathlib, subprocess, sys, tempfile, time
 

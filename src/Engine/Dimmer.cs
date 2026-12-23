@@ -298,20 +298,18 @@ public sealed class Dimmer
     public event Action<int> FoundBrightness;
     /// <summary>What the laptop's screen was at when last looked at for that.</summary>
     public int? PanelLevel { get; private set; }
-    bool looking;
     double lookAt = double.NegativeInfinity;
 
     /// <summary>An update changes nobody's screen: the brightness it has becomes the setting.</summary>
     void FindBrightness(double now)
     {
         if (double.IsNegativeInfinity(lookAt)) lookAt = now + Shade.Glide;   // it may still be on its way back from the last run's dimming
-        if (looking || now < lookAt || sys.EnergySaver || now - powerAt < PowerSettles) return;
+        if (now < lookAt || sys.EnergySaver || now - powerAt < PowerSettles) return;
         if (Displays.FirstOrDefault(d => d.Info.Internal && d.Probed && d.Shade.HasHardware) is not { } p || p.Shade.Dimmed || p.Shade.Moving || p.Shade.Normal != null) return;
-        looking = true; lookAt = now + 10;
+        lookAt = now + 10;   // asked again then, whatever comes of this one: a look can go unanswered
         p.Shade.Look(v =>
         {
-            looking = false;
-            if (p.Shade.Dimmed || p.Shade.Moving) return;
+            if (!cfg().KeepBright || p.Shade.Dimmed || p.Shade.Moving) return;
             PanelLevel = v;
             // darker than the setting goes: left alone until it's brighter
             if (v >= 2 * Profile.Step) FoundBrightness?.Invoke(v.Value);
@@ -383,9 +381,26 @@ public sealed class Dimmer
         Schedule(0);
     }
 
+    bool tickFailed;
+
+    /// <summary>One look at everything, and the next one arranged whatever happens: the look that failed used to be the
+    /// last, and a display dimmed at that moment stayed dark with nothing left to wake it.</summary>
     void Tick()
     {
         timer = 0;
+        double next = DimPoll * 5;
+        try { next = Look(); tickFailed = false; }
+        catch (Exception ex)
+        {
+            if (!tickFailed) Log.E("dimmer", "a look at the displays failed; looking again", ex);   // once, not twice a second
+            tickFailed = true;
+        }
+        Schedule(next);
+    }
+
+    /// <returns>seconds until the next look</returns>
+    double Look()
+    {
         double now = Ui.Clock.Now;
         var c = cfg();
         WatchPower();
@@ -408,7 +423,7 @@ public sealed class Dimmer
         bool paused = Paused;
         if (!paused && PausedUntil != double.NegativeInfinity) Resume();   // a timed pause ran out
         double next = AwakePoll;
-        bool changed = false;
+        bool changed = switched;   // the tray says how long until a display dims, and that's another profile's now
         foreach (var d in Displays)
         {
             Hold hold = Hold.None;
@@ -453,7 +468,7 @@ public sealed class Dimmer
         SetStandby(c, now);
         if (paused && double.IsFinite(PausedUntil)) next = Math.Min(next, Math.Max(DimPoll, PausedUntil - now));
         if (changed) Changed?.Invoke();
-        Schedule(next);
+        return next;
     }
 
     bool SafeDisplayRequired() { try { return sys.DisplayRequired; } catch { return false; } }
@@ -541,9 +556,26 @@ public sealed class Dimmer
     }
 
     /// <summary>Going to sleep: everything back up before the machine stops, so it never wakes up dark.</summary>
-    public void Suspending() { SetStandby(cfg(), Ui.Clock.Now, leaving: true); foreach (var d in Displays) d.Shade.RestoreNow(); Ui.Cancel(ref timer); }
+    public void Suspending()
+    {
+        SetStandby(cfg(), Ui.Clock.Now, leaving: true);
+        previewLevel = null; previewKey = null;
+        foreach (var d in Displays)
+        {
+            d.Shade.RestoreNow();
+            // as if used just now: the PC takes a moment to stop, and anything that looks at the displays in it (the
+            // charger, a key) found the wait long up and dimmed them again, for the whole of the sleep
+            d.LastActive = Ui.Clock.Now; d.Forced = false; d.Stage = Stage.Awake;
+        }
+        Ui.Cancel(ref timer);
+        Changed?.Invoke();
+    }
 
-    public void Resumed() { Fresh(); Refresh(); }
+    public void Resumed()
+    {
+        Fresh(); Refresh();
+        foreach (var d in Displays) d.Shade.RestoreAgain();
+    }
 
     /// <summary>The countdown starts again from now (after sleep or the lock screen, which our reads never saw).</summary>
     void Fresh()

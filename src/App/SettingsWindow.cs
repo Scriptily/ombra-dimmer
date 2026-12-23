@@ -130,6 +130,8 @@ public sealed unsafe partial class SettingsWindow
     {
         byHwnd.Remove(hwnd);
         hwnd = 0;
+        Pulse.End(this);
+        Ui.Cancel(ref previewEnd);   // it would end the preview of a window opened since
         surface?.Dispose(); surface = null;
         FinishDrag();
         if (app.Dimmer?.Previewing == true) app.Dimmer.EndPreview();
@@ -224,7 +226,7 @@ public sealed unsafe partial class SettingsWindow
     /// <summary>The title bar, drawn in the window's own glass (GlassCaption).</summary>
     GlassCaption caption;
 
-    nint? Handle(uint m, nint w, nint l)
+    internal nint? Handle(uint m, nint w, nint l)
     {
         float X() => Win32.LoWord(l) / scale;
         float Y() => Win32.HiWord(l) / scale - GlassCaption.H;   // the page sits below the title bar
@@ -249,7 +251,13 @@ public sealed unsafe partial class SettingsWindow
             }
             case Win32.WM_MOUSELEAVE: ux.Leave(); dirty = true; return 0;
             case Win32.WM_LBUTTONDOWN: Win32.SetCapture(hwnd); ux.Down(X(), Y()); dirty = true; return 0;
-            case Win32.WM_LBUTTONUP: Win32.ReleaseCapture(); ux.Up(X(), Y()); dirty = true; return 0;
+            case Win32.WM_LBUTTONUP: ux.Up(X(), Y()); Win32.ReleaseCapture(); dirty = true; return 0;   // up first: letting go of the mouse says it was taken
+            // something else took the mouse mid-press (Alt+Tab, an administrator prompt), and its release never comes:
+            // a slider went on following the pointer with no button held
+            case Win32.WM_CAPTURECHANGED: ux.CancelPress(); dirty = true; return 0;
+            // moving or resizing the window, and its system menu, run in loops of Windows' own
+            case 0x231 /*WM_ENTERSIZEMOVE*/: case 0x211 /*WM_ENTERMENULOOP*/: Pulse.Begin(this, app.Pump); return null;
+            case 0x232 /*WM_EXITSIZEMOVE*/: case 0x212 /*WM_EXITMENULOOP*/: Pulse.End(this); return null;
             case Win32.WM_MOUSEWHEEL:
             {
                 helpOpen = null; choiceOpen = null;

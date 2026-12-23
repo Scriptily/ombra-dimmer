@@ -31,6 +31,20 @@ public sealed unsafe partial class WmiPanel : IBrightness, IDisposable
     nint Svc() => svc != 0 ? svc : svc = Wmi.Connect();
 
     /// <summary>
+    /// Windows' management service can restart under Ombra, and every call on the old connection fails from then on: a
+    /// screen dimmed at the time couldn't be brought back. So a failure drops the connection and tries once on a new one.
+    /// </summary>
+    T Ask<T>(Func<T> call) => Again(call, () => svc != 0, () => { Wmi.Release(svc); svc = 0; methodsPath = null; });
+
+    /// <param name="old">there was a connection from before to blame: a new one failing is a real failure</param>
+    internal static T Again<T>(Func<T> call, Func<bool> old, Action drop)
+    {
+        bool had = old();
+        try { return call(); }
+        catch (COMException) when (had) { drop(); return call(); }
+    }
+
+    /// <summary>
     /// Which WMI instance is this panel. Matched by its device instance (the same id Windows' display
     /// configuration gives); a single active instance is taken when the id didn't come through.
     /// </summary>
@@ -43,14 +57,17 @@ public sealed unsafe partial class WmiPanel : IBrightness, IDisposable
         return pick;
     }
 
-    public int? Get()
+    public int? Get() => Ask(Read);
+    public bool Set(int percent) => Ask(() => Write(percent));
+
+    int? Read()
     {
         var objs = Wmi.Query(Svc(), "SELECT InstanceName, CurrentBrightness FROM WmiMonitorBrightness WHERE Active=TRUE");
         try { nint o = Pick(objs); return o == 0 ? null : Wmi.Get(o, "CurrentBrightness") as int?; }
         finally { foreach (var o in objs) Wmi.Release(o); }
     }
 
-    public bool Set(int percent)
+    bool Write(int percent)
     {
         if (methodsPath == null)
         {
@@ -103,7 +120,7 @@ public sealed unsafe partial class DdcMonitor : IBrightness, IDisposable
     const byte Luminance = 0x10;
 
     PHYSICAL_MONITOR[] mons;
-    uint max = 100;
+    uint[] max;
     public string Kind => "DDC/CI";
     /// <summary>Each write takes about 50 ms, and some monitors store every one: a fade takes a few big steps.</summary>
     public int MaxFadeSteps => 6;
@@ -113,9 +130,9 @@ public sealed unsafe partial class DdcMonitor : IBrightness, IDisposable
         if (d.Monitor == 0 || !GetNumberOfPhysicalMonitorsFromHMONITOR(d.Monitor, out uint n) || n == 0) return null;
         var arr = new PHYSICAL_MONITOR[n];
         fixed (PHYSICAL_MONITOR* p = arr) if (!GetPhysicalMonitorsFromHMONITOR(d.Monitor, n, p)) return null;
-        var m = new DdcMonitor { mons = arr };
+        var m = new DdcMonitor { mons = arr, max = Enumerable.Repeat(100u, arr.Length).ToArray() };
         // a monitor with DDC/CI switched off (or a TV) doesn't answer: that's the overlay's job then
-        if (m.Get() is int v) { Log.D("ddc", $"{d.Name}: DDC/CI answers ({v}%, max {m.max})"); return m; }
+        if (m.Get() is int v) { Log.D("ddc", $"{d.Name}: DDC/CI answers ({v}%, max {string.Join(", ", m.max)})"); return m; }
         m.Dispose();
         return null;
     }
@@ -123,26 +140,55 @@ public sealed unsafe partial class DdcMonitor : IBrightness, IDisposable
     public int? Get()
     {
         // the bus is shared and slow: a read that collides with something else fails, so try a few times
-        for (int i = 0; i < 3; i++)
+        int? One(int m)
         {
-            if (GetVCPFeatureAndVCPFeatureReply(mons[0].Handle, Luminance, out _, out uint cur, out uint mx) && mx > 0)
+            for (int i = 0; i < 3; i++)
             {
-                max = mx;
-                return (int)Math.Round(cur * 100.0 / mx);
+                if (GetVCPFeatureAndVCPFeatureReply(mons[m].Handle, Luminance, out _, out uint cur, out uint mx) && mx > 0)
+                {
+                    max[m] = mx;
+                    return (int)Math.Round(cur * 100.0 / mx);
+                }
+                Thread.Sleep(40);
             }
-            Thread.Sleep(40);
+            return null;
         }
-        return null;
+        return Together(mons.Length, One);
+    }
+
+    /// <summary>
+    /// The brightness of monitors showing the same picture (a mirrored output has one handle each), if they share one.
+    /// At different levels, or with one that doesn't answer (a laptop's panel, a TV), there's no single level to come
+    /// back to: reading the first alone, the others came back at its brightness. The overlay dims them all then.
+    /// </summary>
+    internal static int? Together(int count, Func<int, int?> read)
+    {
+        int? all = null;
+        for (int i = 0; i < count; i++)
+        {
+            if (read(i) is not int v || all is int a && Math.Abs(v - a) > 1) return null;
+            all ??= v;
+        }
+        return all;
     }
 
     public bool Set(int percent)
     {
-        uint v = (uint)Math.Round(Math.Clamp(percent, 0, 100) * max / 100.0);
-        bool ok = false;
-        // a cloned output (two monitors showing the same picture) has one handle each
-        foreach (var m in mons)
-            for (int i = 0; i < 2 && !(ok |= SetVCPFeature(m.Handle, Luminance, v)); i++) Thread.Sleep(40);
-        return ok;
+        percent = Math.Clamp(percent, 0, 100);
+        return SetEach(mons.Length, m => SetVCPFeature(mons[m].Handle, Luminance, (uint)Math.Round(percent * max[m] / 100.0)), () => Thread.Sleep(40));
+    }
+
+    /// <summary>Every one of them, each with a second try of its own; true when all took it.</summary>
+    internal static bool SetEach(int count, Func<int, bool> set, Action wait)
+    {
+        bool all = true;
+        for (int i = 0; i < count; i++)
+        {
+            bool ok = set(i);
+            if (!ok) { wait(); ok = set(i); }
+            all &= ok;
+        }
+        return all;
     }
 
     public void Dispose()
@@ -356,7 +402,7 @@ public sealed unsafe partial class RealSystem : ISystem
             foreach (var (gdi, m) in monitors)
                 list.Add(new DisplayInfo { Key = gdi, Name = "Display", GdiDevice = gdi, Monitor = m.h, Bounds = m.r, Primary = m.primary });
         // mirrored outputs (two screens showing one picture) are one display: one place on the desktop, one
-        // overlay, and DDC/CI on that HMONITOR reaches both screens
+        // overlay, and DDC/CI on that HMONITOR reaches both screens (used where they share a brightness)
         list = list.GroupBy(d => d.Monitor).Select(g =>
         {
             var first = g.OrderByDescending(d => d.Internal).First();

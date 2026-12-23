@@ -11,7 +11,11 @@ public sealed unsafe class Tray
 {
     readonly App app;
     readonly nint hwnd;
-    bool added;
+    bool added, tried;
+    long retryTimer; int retries;
+    /// <summary>Shell_NotifyIcon (the tests stand in for the taskbar here).</summary>
+    internal delegate bool Notifier(uint message, ref NOTIFYICONDATAW data);
+    internal Notifier Shell = (uint m, ref NOTIFYICONDATAW d) => { fixed (NOTIFYICONDATAW* p = &d) return Win32.Shell_NotifyIconW(m, p); };
     string shownIcon, shownTip;
     readonly Dictionary<string, nint> icons = new();
     const uint NIN_SELECT = 0x400, NIN_KEYSELECT = 0x401, NIN_BALLOONTIMEOUT = 0x404, NIN_BALLOONUSERCLICK = 0x405, NOTIFYICON_VERSION_4 = 4;
@@ -66,7 +70,7 @@ public sealed unsafe class Tray
             var d = Data();
             d.uFlags = Win32.NIF_ICON;
             d.hIcon = Icon(shownIcon);
-            Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &d);
+            Shell(Win32.NIM_MODIFY, ref d);
         }
         foreach (var h in old) if (h != 0) Win32.DestroyIcon(h);
         Log.I("tray", $"icon now {size} px");
@@ -80,11 +84,23 @@ public sealed unsafe class Tray
         d.hIcon = Icon(icon);
         Tip(ref d, tip);
         // after Explorer restarts the old icon is gone; adding again over one that exists fails, so modify then
-        added = Win32.Shell_NotifyIconW(Win32.NIM_ADD, &d) || Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &d);
-        d.uVersion = NOTIFYICON_VERSION_4;
-        Win32.Shell_NotifyIconW(Win32.NIM_SETVERSION, &d);
+        tried = true;
+        added = Shell(Win32.NIM_ADD, ref d) || Shell(Win32.NIM_MODIFY, ref d);
         shownIcon = icon; shownTip = tip;
-        if (!added) Log.W("tray", "couldn't add the tray icon");
+        Ui.Cancel(ref retryTimer);
+        if (!added)
+        {
+            // At sign-in the taskbar may not be there yet, or too busy to answer in the few seconds Windows gives it.
+            // It announces itself only when it's made (TaskbarCreated), so a busy one left Ombra with no icon at all.
+            double wait = Math.Min(30, 2 << Math.Min(retries, 4));
+            if (retries++ == 0) Log.W("tray", "couldn't add the tray icon; trying again until the taskbar takes it");
+            retryTimer = Ui.After(wait, Add);
+            return;
+        }
+        d.uVersion = NOTIFYICON_VERSION_4;
+        Shell(Win32.NIM_SETVERSION, ref d);
+        if (retries > 0) Log.I("tray", $"the tray icon is there now, after {retries + 1} tries");
+        retries = 0;
         ShowPending();
     }
 
@@ -124,7 +140,7 @@ public sealed unsafe class Tray
         d.uFlags = Win32.NIF_ICON | Win32.NIF_TIP | Win32.NIF_SHOWTIP;
         d.hIcon = Icon(icon);
         Tip(ref d, tip);
-        Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &d);
+        Shell(Win32.NIM_MODIFY, ref d);
         shownIcon = icon; shownTip = tip;
     }
 
@@ -152,9 +168,9 @@ public sealed unsafe class Tray
     {
         if (pendingTitle == null || !added) return;
         nint face = Win32.LoadImageW(0, Path.Combine(AppContext.BaseDirectory, "assets", "ombra.ico"), 1, NotifyFaceSize, NotifyFaceSize, 0x10 /*LR_LOADFROMFILE*/);
-        if (face != 0) { var f = Data(); f.uFlags = Win32.NIF_ICON; f.hIcon = face; Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &f); }
+        if (face != 0) { var f = Data(); f.uFlags = Win32.NIF_ICON; f.hIcon = face; Shell(Win32.NIM_MODIFY, ref f); }
         var d = Balloon(Data(), pendingTitle, pendingText);
-        if (Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &d))
+        if (Shell(Win32.NIM_MODIFY, ref d))
         {
             Log.I("tray", "notified: " + pendingTitle);
             balloonClick = pendingClick;
@@ -165,7 +181,7 @@ public sealed unsafe class Tray
         // the tray's own icon comes back once Windows has drawn the notification (it reads the icon after this returns)
         Ui.After(8, () =>
         {
-            if (added && shownIcon != null) { var r = Data(); r.uFlags = Win32.NIF_ICON; r.hIcon = Icon(shownIcon); Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &r); }
+            if (added && shownIcon != null) { var r = Data(); r.uFlags = Win32.NIF_ICON; r.hIcon = Icon(shownIcon); Shell(Win32.NIM_MODIFY, ref r); }
             Win32.DestroyIcon(face);
         });
     }
@@ -191,10 +207,12 @@ public sealed unsafe class Tray
 
     public void Remove()
     {
-        if (!added) return;
+        Ui.Cancel(ref retryTimer);
+        // one the taskbar was too slow to confirm may be there all the same
+        if (!tried) return;
         var d = Data();
-        Win32.Shell_NotifyIconW(Win32.NIM_DELETE, &d);
-        added = false;
+        Shell(Win32.NIM_DELETE, ref d);
+        added = tried = false;
     }
 
     public void Message(nint w, nint l)
@@ -232,7 +250,10 @@ public sealed unsafe class Tray
         Win32.AppendMenuW(m, STRING, CmdQuit, "Quit Ombra");
         // the menu closes when it loses focus only if its owner is in the foreground
         Win32.SetForegroundWindow(hwnd);
-        int cmd = Win32.TrackPopupMenuEx(m, 0x100 /*TPM_RETURNCMD*/ | 0x80 /*TPM_NONOTIFY*/ | 0x20 /*TPM_BOTTOMALIGN*/ | 0x2 /*TPM_RIGHTBUTTON*/, x, y, hwnd, 0);
+        Pulse.Begin(this, app.Pump);
+        int cmd;
+        try { cmd = Win32.TrackPopupMenuEx(m, 0x100 /*TPM_RETURNCMD*/ | 0x80 /*TPM_NONOTIFY*/ | 0x20 /*TPM_BOTTOMALIGN*/ | 0x2 /*TPM_RIGHTBUTTON*/, x, y, hwnd, 0); }
+        finally { Pulse.End(this); }
         Win32.DestroyMenu(m);
         switch (cmd)
         {

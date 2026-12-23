@@ -174,7 +174,8 @@ public static class Gfx
         try { D2DDevice?.Dispose(); } catch { }
         try { DxgiDevice?.Dispose(); } catch { }
         try { Device?.Dispose(); } catch { }
-        DComp = null; D2DDevice = null; DxgiDevice = null; Device = null;
+        try { DxgiFactory?.Dispose(); } catch { }
+        DComp = null; D2DDevice = null; DxgiDevice = null; Device = null; DxgiFactory = null;
         for (int i = 0; ; i++)
         {
             try { CreateDevice(); return; }
@@ -235,7 +236,7 @@ public sealed class Surface : IDisposable
             pacedByScreen = true;
             return true;
         }
-        catch { output = null; return false; }
+        catch { output?.Dispose(); output = null; return false; }
     }
 
     internal Func<bool> RefreshForTest;

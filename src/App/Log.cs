@@ -43,15 +43,18 @@ public static class Log
     /// <summary>The logs written before that was left out are put right too.</summary>
     internal static void ScrubOld(string folder)
     {
-        try
-        {
-            foreach (var f in Directory.GetFiles(folder, "*.log*"))
+        string[] files;
+        try { files = Directory.GetFiles(folder, "*.log*"); } catch { return; }
+        foreach (var f in files)
+            lock (fileLock)   // a line written meanwhile would be lost
             {
-                string was = File.ReadAllText(f), now = Scrub(was);
-                if (now != was) File.WriteAllText(f, now, new UTF8Encoding(false));
+                try
+                {
+                    string was = File.ReadAllText(f), now = Scrub(was);
+                    if (now != was) File.WriteAllText(f, now, new UTF8Encoding(false));
+                }
+                catch (Exception ex) { Debug.WriteLine("couldn't clean an old log: " + ex.Message); }   // one in use doesn't keep the rest from it
             }
-        }
-        catch (Exception ex) { Debug.WriteLine("couldn't clean an old log: " + ex.Message); }
     }
 
     internal static void Hide(string home, string machine) =>

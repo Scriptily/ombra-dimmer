@@ -98,7 +98,7 @@ public static partial class Vault
     public static string ReadText(string path)
     {
         if (!File.Exists(path)) return null;
-        var bytes = File.ReadAllBytes(path);
+        var bytes = ReadShared(path);
         // asked again before giving up on it: right at sign-in, Windows may not have the user's keys ready yet
         for (int i = 0; ; i++)
         {
@@ -115,8 +115,43 @@ public static partial class Vault
     public static void WriteText(string path, string text)
     {
         string tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, Seal(text));
-        File.Move(tmp, path, true);
+        // all the way to the disk: when the PC stops without warning, a file still in Windows' cache came back empty
+        using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+        {
+            f.Write(Seal(text));
+            f.Flush(true);
+        }
+        Patiently(5, () =>
+        {
+            if (MoveFileExW(tmp, path, REPLACE_EXISTING | WRITE_THROUGH)) return true;
+            File.Move(tmp, path, true);
+            return true;
+        });
+    }
+
+    const uint REPLACE_EXISTING = 1, WRITE_THROUGH = 8;
+    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)] [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool MoveFileExW(string from, string to, uint flags);
+
+    static byte[] ReadShared(string path) => Patiently(15, () =>
+    {
+        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var b = new byte[f.Length];
+        f.ReadExactly(b);
+        return b;
+    });
+
+    /// <summary>
+    /// Antivirus or a backup can hold a file for a moment. Given up on at once, the settings read as missing, and the
+    /// defaults were saved over them; so it's tried again, every tenth of a second.
+    /// </summary>
+    static T Patiently<T>(int tries, Func<T> act)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { return act(); }
+            catch (Exception ex) when (i < tries && ex is IOException or UnauthorizedAccessException && ex is not (FileNotFoundException or DirectoryNotFoundException)) { Thread.Sleep(100); }
+        }
     }
 
     /// <summary>Seals a plain file where it is (one from before files were sealed). True if it was plain and now isn't.</summary>
@@ -125,7 +160,7 @@ public static partial class Vault
         try
         {
             if (!File.Exists(path)) return false;
-            var b = File.ReadAllBytes(path);
+            var b = ReadShared(path);
             if (IsSealed(b)) return false;
             WriteText(path, Open(b));
             return IsSealed(path);

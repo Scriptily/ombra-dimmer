@@ -74,10 +74,21 @@ public static class Autostart
     internal static bool Ensure(string exe, Action<string> log, Func<string> taskTarget, Func<string, bool> registerTask,
         Func<string> readRun, Action<string> writeRun)
     {
-        bool task = string.Equals(taskTarget(), exe, StringComparison.OrdinalIgnoreCase) || registerTask(exe);
+        bool task = SamePath(taskTarget(), exe) || registerTask(exe);
         string want = task ? null : RunCommand(exe);
         if (readRun() != want) writeRun(want);
         return task;
+    }
+
+    /// <summary>
+    /// Whether the task starts this copy. schtasks answers in the console's old code page, so letters outside plain
+    /// English (a Windows account named José has one in every path) come back as something else. A folder with any in
+    /// its name matches one on the other side: taken for another path, the task was registered again at every launch.
+    /// </summary>
+    internal static bool SamePath(string task, string exe)
+    {
+        static string Plain(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"[^\\]*[?\u0080-\uffff][^\\]*", "?");
+        return task != null && string.Equals(Plain(task), Plain(exe), StringComparison.OrdinalIgnoreCase);
     }
 
     public static string RunCommand(string exe) => $"\"{exe}\" {Arg}";

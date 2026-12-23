@@ -117,7 +117,9 @@ public sealed class FakeSystem : ISystem
     public int Probes;
 
     public uint LastInputTick => Tick;
-    public POINT Cursor => Pointer;
+    /// <summary>Windows won't say where the pointer is (or anything else that throws in the middle of a look).</summary>
+    public bool Broken;
+    public POINT Cursor => Broken ? throw new InvalidOperationException("no pointer") : Pointer;
     public nint ForegroundMonitor => Fg;
     public HashSet<nint> FullscreenMonitors() => new(Fullscreen);
     public bool DisplayRequired => Video;

@@ -35,6 +35,8 @@ public static class Ui
 
     sealed class Timer { public double Due; public Action Act; public long Id; public bool Dead; }
     static readonly List<Timer> timers = new();
+    /// <summary>The timers being run right now: already off the list, but one can still cancel another.</summary>
+    static List<Timer> running = new();
     static long nextId = 1;
 
     public static void Init(nint hwnd) { wakeHwnd = hwnd; ThreadId = Environment.CurrentManagedThreadId; }
@@ -66,7 +68,7 @@ public static class Ui
     public static void Cancel(ref long id)
     {
         long i = id;
-        if (i != 0) foreach (var t in timers) if (t.Id == i) t.Dead = true;
+        if (i != 0) { foreach (var t in timers) if (t.Id == i) t.Dead = true; foreach (var t in running) if (t.Id == i) t.Dead = true; }
         id = 0;
     }
 
@@ -84,7 +86,10 @@ public static class Ui
         if (timers.Count == 0) return;
         var due = timers.Where(t => !t.Dead && t.Due <= now).OrderBy(t => t.Due).ToList();
         timers.RemoveAll(t => t.Dead || t.Due <= now);
-        foreach (var t in due) Guard("timer", t.Act);
+        // a timer's callback can run the timers itself (a menu's or a moving window's own loop, see Pulse)
+        var outer = running; running = outer.Count == 0 ? due : outer.Concat(due).ToList();
+        try { foreach (var t in due) if (!t.Dead) { t.Dead = true; Guard("timer", t.Act); } }
+        finally { running = outer; }
     }
 
     /// <summary>

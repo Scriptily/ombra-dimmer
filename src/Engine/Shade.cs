@@ -475,7 +475,7 @@ public sealed class Shade : IDisposable
     {
         Ui.Cancel(ref animTimer); Ui.Cancel(ref driftTimer); Ui.Cancel(ref confirmTimer); Ui.Cancel(ref readTimer); Ui.Cancel(ref raiseTimer); Ui.Cancel(ref chosenTimer);
         SetChosen();
-        reading = false; readToken++; settled = -1;
+        reading = false; readToken++; settled = -1; unrestored = null;
         if (Normal is int n && hw != null)
         {
             bool ok = hw.SetAndWait(n, timeoutMs);
@@ -483,11 +483,28 @@ public sealed class Shade : IDisposable
             Log.I("shade", $"{Info.Name}: put back to {n}%{(ok ? "" : " (not confirmed in time)")}");
             // the journal keeps it only if it may not have worked, so the next start tries again
             if (ok) Journal.PutBack(Info.Key, n);
+            unrestored = ok ? null : n;
         }
         overlay?.SetDarkness(0);
         Normal = null; lastSet = -1; viaHardware = false;
         Level = Target = goal = 1;
         Changed?.Invoke(this);
+    }
+
+    int? unrestored;
+    /// <summary>
+    /// The PC is awake again: a level that couldn't be put back as it went to sleep (the driver was already stopping)
+    /// is set again and confirmed. Left alone, the display stayed dark, and the next dim took that for its own level.
+    /// </summary>
+    public void RestoreAgain()
+    {
+        if (unrestored is not int n) return;
+        unrestored = null;
+        if (hw == null || Normal != null || reading || Target < 1) return;
+        Log.I("shade", $"{Info.Name}: setting it to {n}% again after sleep");
+        Normal = lastSet = n; viaHardware = true;
+        Own(n); hw.Set(n);
+        Arrived();
     }
 
     /// <summary>The display moved or changed size.</summary>

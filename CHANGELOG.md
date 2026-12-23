@@ -2,10 +2,51 @@
 
 Version numbers are MAJOR.MINOR, with a third number only for fixes. The first
 changes only for a big overhaul, the second whenever a feature is added or
-removed. A release that only fixes and adjusts things adds a third number that
-counts its changes, so 1.4 with three fixes is 1.4.3. The first release was
-named 1.0.0 and has been renamed 1.0. Each release's section below is also its
-GitHub release notes.
+removed. A release that only fixes and adjusts things raises the third by one:
+1.4, then 1.4.1, then 1.4.2. The first release was named 1.0.0 and has been
+renamed 1.0. Each release's section below is also its GitHub release notes.
+
+## [Unreleased]
+
+### Changed
+
+- When Ombra can't reach GitHub to look for an update, it tries again an hour
+  later instead of the next day.
+- Monitors that mirror each other are dimmed with a dark overlay, unless they
+  are all at the same brightness. Ombra used to read only the first one, so the
+  others came back at its brightness.
+
+### Fixed
+
+- The tray icon could be missing after signing in, when the taskbar was too busy
+  to take it. Ombra now keeps trying until it's there.
+- A screen could go into sleep dimmed if the charger was plugged in or a key was
+  pressed in the moment before the PC stopped.
+- A screen stayed dark after sleep if its brightness couldn't be put back on the
+  way in. Ombra sets it again when the PC wakes.
+- One error while checking the displays stopped Ombra for good, and a dimmed
+  screen stayed dimmed. It now carries on with the next check.
+- The laptop's brightness could no longer be changed after Windows' management
+  service restarted. Ombra connects to it again.
+- If another program had the settings file open when Ombra started, your settings
+  were replaced with the defaults. Ombra now waits for the file, and keeps the old
+  one as `ombra.config.json.broken` if it can't be read.
+- Settings are written all the way to the disk, so a crash or power cut right
+  after a change doesn't lose them.
+- An update whose download stalled was waited on forever, and no later update was
+  found until Ombra restarted.
+- When an update can't replace Ombra's files, the version you had starts again
+  instead of staying closed (for updates from this version on).
+- If the setup couldn't download the newest version, it could put an older one
+  over yours. Its last page also said Ombra was installed when it wasn't.
+- While the tray menu was open or the window was being moved, displays didn't dim
+  or wake, and the window didn't redraw.
+- A slider kept following the pointer after Alt+Tab or an administrator prompt
+  interrupted a drag.
+- Opening Ombra again while it's running brings its window to the front.
+- With an accented letter in the Windows account's name, Ombra registered its
+  sign-in task again at every start.
+- The tray's "dims after" time is updated when you plug in or unplug.
 
 ## [1.3] - 2026-12-19
 
